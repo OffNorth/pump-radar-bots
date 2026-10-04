@@ -129,6 +129,8 @@ class Config:
     max_age_min: float = 30.0
     min_position_usd: float = 0.0
     link_preview: bool = False
+    # Sous le nom du caller : le temps que mettent d'habitude ses calls relayés à faire x2
+    x2_time: bool = True
     links: list[Link] = field(default_factory=lambda: [Link(*pair) for pair in DEFAULT_LINKS])
     telegram_token: str = ""
     telegram_chat_id: str = ""
@@ -267,6 +269,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
         min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
         link_preview=_flag(message, "link_preview", False, "message"),
+        x2_time=_flag(message, "x2_time", True, "message"),
         links=links,
         telegram_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),

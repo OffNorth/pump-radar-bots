@@ -22,7 +22,7 @@ import time
 from collections import deque
 
 from .config import Config
-from .message import format_call, format_change, format_milestone, format_selection
+from .message import format_call, format_change, format_milestone, format_selection, x2_time_text
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
 from .store import ADDED, LEFT_RANKING, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
@@ -183,7 +183,10 @@ class Bot:
         # La fiche est normalement demandée d'avance pour tous les calls du relevé à la fois (poll_feed)
         if not looked_up:
             token = await self.lookup_token(callout.mint)
-        text = format_call(caller, callout, token, self.cfg.links, self.now(), record)
+        x2_time = ""
+        if self.cfg.x2_time:
+            x2_time = x2_time_text(self.store.x2_delays(callout.user_id), self.store.x2_delays())
+        text = format_call(caller, callout, token, self.cfg.links, self.now(), record, x2_time)
         message_id = await self.sender.send(text)
         self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
 

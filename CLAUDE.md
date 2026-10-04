@@ -81,6 +81,9 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
    `lookup_timeout_s` : passé ce délai le call part sans fiche), puis envoie **dans l'ordre** des calls.
 3. Chaque call envoyé est noté (jamais deux fois, même après redémarrage) et suivi pendant `track_hours` : `milestone_loop` relève les
    prix toutes les `check_s` s et envoie une alerte en réponse au message quand un palier est franchi (un palier sauté n'est pas rattrapé).
+4. Le message d'un call porte, sous le nom du caller, le **temps habituel pour faire x2** (`x2_time_text` : médiane des calls relayés montés à x2,
+   colonne `calls.x2_ts` ; celle de tous les callers tant que ce caller en a moins de 3). C'est une médiane **exprès** : la moyenne est tirée par quelques
+   x2 tardifs (98 min contre 8 min mesurés). Ne pas la remplacer par la moyenne sans en parler.
 
 ### Sélection des bons callers (`[selection]`, toutes les `refresh_hours` h)
 1. Lire le classement public (`/payouts/leaderboard`, 7 jours) : les `top` premiers (100 par défaut, 200 au plus). **Le classement est trié par

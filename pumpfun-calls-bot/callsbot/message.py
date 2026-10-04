@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import statistics
 
 from .config import Link, Selection
 from .pumpfun import Callout
@@ -57,6 +58,27 @@ def fmt_age(seconds: float) -> str:
         return f"{hours} h {minutes:02d}"
     days, hours = divmod(hours, 24)
     return f"{days} j {hours} h"
+
+
+# En dessous de ce nombre de calls montés à x2, le temps affiché ne voudrait rien dire
+X2_TIME_MIN_CALLS = 3
+
+
+def x2_time_text(own: list[float], everyone: list[float]) -> str:
+    """
+    La ligne « temps pour faire x2 » d'un call. own : temps mis par les calls de ce caller montés à x2,
+    everyone : par ceux de tous les callers (utilisé tant que ce caller en a trop peu). "" si trop peu de recul.
+
+    C'est la médiane (la moitié des x2 arrivent plus vite, l'autre moitié plus tard), pas la moyenne :
+    mesuré le 4 octobre 2026 sur 49 calls, la moyenne était de 98 min pour une médiane de 8 min, tirée
+    vers le haut par quelques x2 arrivés après des heures. Seuls les calls montés à x2 comptent :
+    ce n'est pas une promesse que le call fera x2.
+    """
+    if len(own) >= X2_TIME_MIN_CALLS:
+        return f"Ses x2 arrivent en général en {fmt_age(statistics.median(own))} (sur {len(own)} calls montés à x2)"
+    if len(everyone) >= X2_TIME_MIN_CALLS:
+        return f"Les x2 arrivent en général en {fmt_age(statistics.median(everyone))} (tous callers, {len(everyone)} calls montés à x2)"
+    return ""
 
 
 def clean_thesis(text: str) -> str:
@@ -207,13 +229,19 @@ def format_tweet(
 
 
 def format_call(
-    caller: str, callout: Callout, token: TokenInfo | None, links: list[Link], now: float, record: str = ""
+    caller: str, callout: Callout, token: TokenInfo | None, links: list[Link], now: float, record: str = "",
+    x2_time: str = "",
 ) -> str:
-    """Le message d'un nouveau call. record : la réussite du caller, affichée sous son nom."""
+    """
+    Le message d'un nouveau call. record : la réussite du caller, affichée sous son nom.
+    x2_time : le temps que mettent d'habitude ses calls à faire x2 (x2_time_text), affiché dessous.
+    """
     profile = f"https://pump.fun/profile/{callout.wallet}"
     lines = [f'🔔 <b>Nouveau call de <a href="{esc(profile)}">{esc(caller)}</a></b>']
     if record:
         lines.append(f"📈 {esc(record)}")
+    if x2_time:
+        lines.append(f"⏱ {esc(x2_time)}")
     lines.append("")
 
     title = token_title(

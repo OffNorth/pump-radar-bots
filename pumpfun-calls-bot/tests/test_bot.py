@@ -516,6 +516,45 @@ class MilestoneTest(BotCase):
         self.assertIn("bonCaller", self.sender.sent[0])
         self.assertEqual(self.sender.replies, [self.call_message_id])
 
+    async def test_x2_time_is_kept_once_and_shown_on_next_calls(self):
+        await self.relayed()
+        self.now += 120
+        self.prices.values = {"MintA111pump": 0.0015}
+        await self.bot.check_milestones()
+        self.assertEqual(self.store.x2_delays(), [])  # sous x2 : rien à retenir
+        self.now += 180
+        self.prices.values = {"MintA111pump": 0.0021}
+        await self.bot.check_milestones()
+        first = self.store.x2_delays(GOOD.user_id)
+        self.assertEqual(len(first), 1)
+        self.assertAlmostEqual(first[0], 310, delta=1)  # call posté 10 s avant le relais, x2 relevé 300 s après
+        self.now += 60
+        self.prices.values = {"MintA111pump": 0.0060}
+        await self.bot.check_milestones()
+        self.assertEqual(self.store.x2_delays(GOOD.user_id), first)  # l'heure du premier x2 ne bouge plus
+        self.assertEqual(self.store.x2_delays("u-inconnu"), [])
+
+        # Un seul x2 mesuré : pas encore de quoi afficher un temps
+        self.pump.pages = [[call("suivant", 5, mint="MintB111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertNotIn("⏱", self.sender.sent[-1])
+        # Trois x2 mesurés : le call suivant donne la médiane (5 min)
+        for i, delay in enumerate((120, 2000)):
+            self.store.db.execute(
+                "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status, x2_ts)"
+                " VALUES (?, ?, 'bonCaller', 'w', 'm', 'S', ?, ?, 'envoye', ?)",
+                (f"vieux{i}", GOOD.user_id, NOW - 9000, NOW - 9000, NOW - 9000 + delay),
+            )
+        self.pump.pages = [[call("encore", 4, mint="MintC111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn("⏱ Ses x2 arrivent en général en 5 min (sur 3 calls montés à x2)", self.sender.sent[-1])
+        self.cfg.x2_time = False
+        self.pump.pages = [[call("dernier", 3, mint="MintD111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertNotIn("⏱", self.sender.sent[-1])
+
     async def test_each_milestone_alerts_in_turn(self):
         await self.relayed()
         for price, label in ((0.0025, "×2"), (0.0055, "×5"), (0.011, "×10"), (0.025, "×20")):

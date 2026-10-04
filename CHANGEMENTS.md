@@ -22,6 +22,47 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `pumpfun-calls-bot` : temps habituel pour faire x2, affiché dans chaque call
+
+- **Branche :** directement sur `main`, à la demande du propriétaire du dépôt.
+- **Auteur :** zig, avec Claude.
+- **État :** dans `main`, actif (le bot de zig tourne déjà avec). Se coupe avec `[message] x2_time = false`.
+
+### Pourquoi
+En recevant un call, savoir si les x2 de ce caller arrivent d'habitude en 2 minutes ou en 6 heures change la façon de regarder le graphique.
+
+### Ce qui change
+Sous le nom du caller, une ligne de plus : `⏱ Ses x2 arrivent en général en 5 min (sur 7 calls montés à x2)`.
+- **Mesure faite par le bot** sur les calls qu'il a relayés : de la publication du call au premier relevé de prix à x2 ou plus.
+  L'heure est gardée dans une nouvelle colonne `x2_ts` de la table `calls` (ajoutée toute seule aux bases existantes).
+- **Médiane, pas moyenne.** zig avait demandé le temps moyen ; mesuré sur ses 49 premiers calls montés à x2, la moyenne était de 98 min
+  pour une médiane de 8 min, tirée vers le haut par quelques x2 arrivés après des heures. La moyenne aurait fait croire qu'il faut attendre
+  1 h 30 alors que la moitié des x2 arrivent en moins de 10 minutes.
+- **Trop peu de recul sur un caller** (moins de 3 calls montés à x2, `X2_TIME_MIN_CALLS`) : le chiffre affiché est celui de tous les callers,
+  et le texte le dit (`Les x2 arrivent en général en 9 min (tous callers, 48 calls montés à x2)`). Moins de 3 au total : pas de ligne.
+
+### Ce qu'il faut savoir
+- **Seuls les calls montés à x2 comptent.** La ligne ne dit pas que le call fera x2 : elle dit combien de temps ça a pris quand c'est arrivé.
+  Et « x2 » reste le prix qui a touché x2, pas un gain encaissable.
+- **Précision : environ une minute** (prix relevés toutes les `check_s` secondes, DexScreener rafraîchi toutes les 30 s). Un x2 très bref entre deux relevés n'est pas vu.
+- **Un x2 arrivé pendant que le bot était arrêté** est daté du premier relevé après le redémarrage, donc trop tard.
+- **Historique de zig** : rempli une fois à partir des lignes « ×2 atteint » de son journal (48 calls ; 18 écartés parce que l'horloge du PC avait
+  2 h de retard le 3 octobre). Une base neuve part de zéro et la ligne apparaît après 3 x2 mesurés.
+- **Les autres lecteurs de `callers.db`** (`abo-bot/abobot/callsinfo.py`, Memebot) nomment leurs colonnes : la nouvelle colonne ne les gêne pas.
+
+### Comment l'annuler
+`x2_time = false` dans `pumpfun-calls-bot/config.toml`, section `[message]`, puis relancer le bot. La colonne `x2_ts` peut rester.
+
+### Fichiers modifiés
+`callsbot/store.py` (`x2_ts`, `save_progress`, `x2_delays`), `callsbot/message.py` (`x2_time_text`, `format_call`), `callsbot/bot.py` (`publish`),
+`callsbot/config.py` et `config.toml` (`x2_time`), tests (`test_bot.py`, `test_message.py`, nouveau `test_store.py`), `CLAUDE.md`.
+
+### Vérifié, et pas vérifié
+- Vérifié : 133 tests verts pour ce bot, 55 pour `abo-bot` ; la base réelle de zig a reçu la colonne et le bot a redémarré dessus.
+- **Pas vérifié :** la ligne dans un vrai message Telegram (elle apparaîtra au prochain call relayé).
+
+---
+
 ## 2026-10-04 : `abo-bot` : commandes `/callers`, `/stats`, `/etat`, `/aide` pour les administrateurs
 
 - **Branche :** `valentin/commandes-admin` (à partir de `main`) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/commandes-admin

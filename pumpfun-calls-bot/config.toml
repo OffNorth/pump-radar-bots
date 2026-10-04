@@ -96,6 +96,12 @@ min_position_usd = 0
 [message]
 # true : Telegram affiche l'aperçu du premier lien du message (souvent un tweet cité dans le call).
 link_preview = false
+# true : sous le nom du caller, le temps que mettent d'habitude ses calls à faire x2, par exemple
+# « Ses x2 arrivent en général en 6 min (sur 8 calls montés à x2) ». Mesuré par le bot sur les calls
+# qu'il a relayés : du call au premier relevé de prix à x2 ou plus (relevé toutes les check_s secondes,
+# donc à une minute près). C'est la médiane, et seuls les calls montés à x2 comptent : ce n'est pas une
+# promesse de x2. Tant qu'un caller a moins de 3 calls montés à x2, le chiffre est celui de tous les callers.
+x2_time = true
 # Liens placés sous chaque call. {mint} est remplacé par l'adresse du token.
 links = [
     { label = "Terminal", url = "https://trade.padre.gg/trade/solana/{mint}" },

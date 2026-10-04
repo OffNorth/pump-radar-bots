@@ -3,6 +3,7 @@ import unittest
 from callsbot.config import Link, Selection
 from callsbot.message import (
     clean_thesis, fmt_age, fmt_count, fmt_multiple, fmt_usd, format_call, format_change, format_milestone, format_selection,
+    x2_time_text,
 )
 from callsbot.prices import prices_from_pairs
 from callsbot.pumpfun import Callout, parse_caller, parse_feed_item, parse_stats
@@ -199,6 +200,20 @@ class FormatTest(unittest.TestCase):
         self.assertIn("Migré", text)
         self.assertIn(f'<a href="https://pump.fun/coin/{MINT}">pump.fun</a>', text)
         self.assertIn("Call posté il y a 1 min", text)
+
+    def test_x2_time_line(self):
+        self.assertEqual(x2_time_text([], []), "")
+        self.assertEqual(x2_time_text([60, 90], [60, 90]), "")  # trop peu de recul
+        # La médiane, pas la moyenne : un x2 arrivé après 10 heures ne déplace pas le chiffre
+        self.assertEqual(x2_time_text([120, 360, 36000], []), "Ses x2 arrivent en général en 6 min (sur 3 calls montés à x2)")
+        # Caller trop récent : le chiffre de tous les callers, et le texte le dit
+        self.assertEqual(
+            x2_time_text([120], [120, 480, 600, 7200]),
+            "Les x2 arrivent en général en 9 min (tous callers, 4 calls montés à x2)",
+        )
+        text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent <vite>")
+        self.assertIn("📈 x2 sur 82 %" + chr(10) + "⏱ Ses x2 arrivent &lt;vite&gt;" + chr(10), text)
+        self.assertNotIn("⏱", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW))
 
     def test_call_without_token_info_uses_feed_names(self):
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW)
