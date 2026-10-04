@@ -26,7 +26,8 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 - **Branche :** `valentin/commandes-admin` (à partir de `main`) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/commandes-admin
 - **Auteur :** Valentin, avec Claude.
-- **État :** proposé, pas encore fusionné. **Actif dès la fusion et le relancement de `abo-bot`**, sans aucun réglage à changer.
+- **État :** fusionné dans `main` le 2026-10-04 par zig (avec Claude), après essai des trois commandes en lecture seule sur la vraie base.
+  **Actif au relancement de `abo-bot`**, sans aucun réglage à changer.
 
 ### Pourquoi
 Les administrateurs ne pouvaient interroger le bot que sur les abonnés (`/abonnes`, `/offrir`, `/retirer`). Pour savoir combien de callers
