@@ -22,6 +22,47 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `abo-bot` : `/callers` ne compte plus que les callers vraiment relayés (correction)
+
+- **Branche :** `valentin/callers-seuil` — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/callers-seuil
+- **Auteur :** Valentin, avec Claude.
+- **État :** proposé, pas encore fusionné. Correction d'un défaut de la commande `/callers` ajoutée juste avant.
+
+### Le problème
+`/callers` affichait **22 callers suivis** alors que le bot des calls n'en relayait que **12** (seuil de 60 % de x2). Cause : `/callers` comptait le
+drapeau « retenu » de la base, alors que le bot des calls applique en plus **le seuil actuel en direct** (`Bot.reload_good` : un seuil relevé dans `config.toml`
+s'applique tout de suite). Dix callers avaient été retenus avec l'ancien seuil de 50 % et restent marqués « retenus » en base jusqu'à la prochaine sélection
+(toutes les 6 h), qui les retirera officiellement et l'annoncera dans le channel. **Les notifications étaient donc correctes ; c'est l'affichage de `/callers` qui était faux.**
+
+### Ce qui change
+- `/callers` lit le seuil (`min_x2_pct`) et le rythme (`refresh_hours`) dans le `config.toml` du bot des calls (dossier au-dessus de la base) et applique la même règle que lui :
+  **n'est compté « suivi » que le caller retenu ET au-dessus du seuil**. Illisible : les valeurs par défaut du code (60 % et 6 h).
+- Les callers retenus mais sous le seuil sont signalés à part : « N autres avaient été retenus avec un ancien seuil : leurs calls ne sont plus relayés, ils seront retirés à
+  la prochaine sélection (dans environ X) ».
+- `/etat` compte aussi les callers de la même façon.
+- Le rythme affiché (« toutes les 6 h ») suit maintenant le réglage réel.
+
+### Ce que ça ne change pas
+Aucun changement dans `pumpfun-calls-bot` : ce que le bot relaie n'est pas modifié. Seul l'affichage de `/callers` et `/etat` est corrigé.
+
+### Ce qu'il faut savoir
+- **Le nombre de bons callers sur le top 100 n'est pas encore connu.** La base ne contient que 53 callers jugés : ils datent de l'ancienne sélection (top 50). La sélection sur 100 callers,
+  avec le seuil de 60 % **et** le contrôle des 30 jours, démarre à la prochaine échéance (6 h après la précédente) et prend 25 à 40 minutes. `/callers` affichera alors « sur 100 jugés ».
+- **Annonces à prévoir dans le channel :** à cette sélection, chaque caller retenu à l'ancien seuil et qui ne remplit plus les critères est annoncé « ➖ retiré ». C'est normal.
+- Le contrôle des 30 jours ne peut pas être revérifié depuis la base (le mois n'y est pas enregistré) : un caller reste donc compté jusqu'à son prochain jugement.
+
+### Comment l'annuler
+Revert de la pull request (voir `GUIDE-FUSION.md`). Aucun réglage, aucune donnée touchée.
+
+### Fichiers modifiés
+`abo-bot/abobot/callsinfo.py`, `abobot/bot.py`, `README.md`, `tests/test_commandes.py` (4 tests ajoutés), `CLAUDE.md`.
+
+### Vérifié, et pas vérifié
+Vérifié : les tests reproduisent exactement le cas observé (12 callers au-dessus de 60 %, 10 à 54 % retenus à l'ancien seuil, dernière sélection il y a 5 h 18 : « 12 callers suivis », « dans environ 42 min »).
+Pas vérifié : sur le vrai bot, après le prochain cycle de sélection.
+
+---
+
 ## 2026-10-04 : `abo-bot` : commandes `/callers`, `/stats`, `/etat`, `/aide` pour les administrateurs
 
 - **Branche :** `valentin/commandes-admin` (à partir de `main`) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/commandes-admin

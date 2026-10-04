@@ -504,19 +504,34 @@ class Bot:
             return f"⚠️ {html.escape(str(e), quote=False)}"
 
     def callers_text(self, now: float, shown: int = 15) -> str:
-        info = callsinfo.callers_overview(self.cfg.calls_db_path)
+        settings = callsinfo.calls_settings(self.cfg.calls_db_path)
+        info = callsinfo.callers_overview(self.cfg.calls_db_path, settings.min_x2_pct)
         if info.selection_ts:
             when = f"Dernière sélection complète : il y a {fmt_left(now - info.selection_ts)} ({fmt_date(info.selection_ts)})."
         else:
             when = "Aucune sélection complète pour l'instant (le bot des calls vient de démarrer ?)."
-        lines = [f"👥 <b>{len(info.followed)} callers suivis</b> sur {info.judged} jugés à la dernière sélection.", when, ""]
+        lines = [
+            f"👥 <b>{len(info.followed)} callers suivis</b> (au moins {settings.min_x2_pct:.0f} % de x2) sur {info.judged} jugés.",
+            when,
+        ]
+        if info.below_threshold:
+            # Retenus avec un ancien seuil : le bot des calls ne relaie déjà plus leurs calls, la base les retire à la prochaine sélection
+            if info.selection_ts and info.selection_ts + settings.refresh_hours * 3600 > now:
+                eta = f"dans environ {fmt_left(info.selection_ts + settings.refresh_hours * 3600 - now)}"
+            else:
+                eta = "très bientôt"
+            lines.append(
+                f"⏳ {info.below_threshold} autres avaient été retenus avec un ancien seuil : leurs calls ne sont plus relayés, "
+                f"ils seront retirés de la liste à la prochaine sélection ({eta})."
+            )
+        lines.append("")
         for i, c in enumerate(info.followed[:shown], start=1):
             lines.append(f"{i}. <b>{html.escape(c.name)}</b> · {c.x2_pct or 0:.0f} % de x2 · {c.calls or 0} calls")
         if len(info.followed) > shown:
             lines.append(f"… et {len(info.followed) - shown} autres")
         if not info.followed:
             lines.append("Aucun caller ne remplit les critères pour l'instant.")
-        lines.append("\nLa liste se met à jour toute seule (le bot des calls rejuge tout le monde toutes les 6 h).")
+        lines.append(f"\nLa liste se met à jour toute seule : le bot des calls rejuge tout le monde toutes les {settings.refresh_hours:g} h.")
         return "\n".join(lines)
 
     def stats_text(self, now: float) -> str:
@@ -546,7 +561,7 @@ class Bot:
         return "\n".join(lines)
 
     def health_text(self, now: float) -> str:
-        h = callsinfo.health(self.cfg.calls_db_path)
+        h = callsinfo.health(self.cfg.calls_db_path, callsinfo.calls_settings(self.cfg.calls_db_path).min_x2_pct)
         lines = ["🩺 <b>État du bot des calls</b>"]
         if h.feed_ts is None:
             lines.append("• ⚠️ Il n'a encore rien lu sur pump.fun (pas lancé ?).")

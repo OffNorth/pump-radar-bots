@@ -32,7 +32,9 @@ class CommandesTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
-        self.path = Path(self.folder.name) / "callers.db"
+        # Même disposition que les vrais dossiers : <bot des calls>/data/callers.db et <bot des calls>/config.toml
+        (Path(self.folder.name) / "data").mkdir()
+        self.path = Path(self.folder.name) / "data" / "callers.db"
         self.db = sqlite3.connect(self.path)
         self.db.executescript(calls_schema())
         self.clock = NOW
@@ -81,11 +83,39 @@ class CommandesTest(unittest.IsolatedAsyncioTestCase):
         self.caller("ecarte", False, 20.0, 40, rank=1)
         self.meta("selection_ts", NOW - 3 * 3600)
         text = await self.ask("/callers")
-        self.assertIn("<b>2 callers suivis</b> sur 3 jugés", text)
+        self.assertIn("<b>2 callers suivis</b> (au moins 60 % de x2) sur 3 jugés", text)
         self.assertLess(text.index("fort"), text.index("faible"))  # le meilleur d'abord
         self.assertNotIn("ecarte", text)
         self.assertIn("il y a 3 h", text)
         self.assertIn("90 % de x2 · 30 calls", text)
+
+    async def test_callers_below_the_threshold_are_not_counted_as_followed(self):
+        """Retenus avec un ancien seuil (50 %) : la base dit encore « retenu » mais le bot des calls ne relaie plus leurs calls."""
+        for i in range(12):
+            self.caller(f"bon{i:02d}", True, 60.0 + i, 20, rank=i + 1)
+        for i in range(10):
+            self.caller(f"ancien{i}", True, 54.0, 30, rank=20 + i)  # retenus à l'ancien seuil de 50 %
+        self.meta("selection_ts", NOW - (5 * 3600 + 18 * 60))
+        text = await self.ask("/callers")
+        self.assertIn("<b>12 callers suivis</b> (au moins 60 % de x2) sur 22 jugés", text)
+        self.assertNotIn("ancien0", text)
+        self.assertIn("10 autres avaient été retenus avec un ancien seuil", text)
+        self.assertIn("leurs calls ne sont plus relayés", text)
+        self.assertIn("dans environ 42 min", text)  # 6 h - 5 h 18
+
+    async def test_callers_reads_threshold_and_rhythm_from_the_calls_bot_config(self):
+        (Path(self.folder.name) / "config.toml").write_text(
+            "[selection]\nmin_x2_pct = 50\nrefresh_hours = 12\n", encoding="utf-8")
+        self.caller("limite", True, 54.0, 30)
+        text = await self.ask("/callers")
+        self.assertIn("<b>1 callers suivis</b> (au moins 50 % de x2)", text)
+        self.assertIn("toutes les 12 h", text)
+        self.assertNotIn("ancien seuil", text)
+
+    async def test_unreadable_calls_config_falls_back_to_the_code_defaults(self):
+        (Path(self.folder.name) / "config.toml").write_text("ceci n'est pas du toml [[[", encoding="utf-8")
+        self.caller("limite", True, 54.0, 30)
+        self.assertIn("<b>0 callers suivis</b> (au moins 60 % de x2)", await self.ask("/callers"))
 
     async def test_callers_list_is_cut_after_fifteen(self):
         for i in range(20):
@@ -147,6 +177,13 @@ class CommandesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("✅ En marche : dernier call vu sur pump.fun il y a 1 min", text)
         self.assertIn("Dernier call relayé dans le channel : il y a 30 min", text)
         self.assertIn("il y a 2 h, 1 callers suivis", text)
+
+    async def test_etat_counts_only_callers_really_relayed(self):
+        self.caller("fort", True, 90.0, 30)
+        self.caller("ancien", True, 54.0, 30)  # sous le seuil de 60 % : plus relayé
+        self.meta("feed_head", NOW - 5)
+        self.meta("selection_ts", NOW - 3600)
+        self.assertIn("il y a 1 h, 1 callers suivis", await self.ask("/etat"))
 
     async def test_etat_stale_feed_warns(self):
         self.meta("feed_head", NOW - 20 * 60)
