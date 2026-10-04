@@ -210,22 +210,32 @@ toujours déduit de leur premier abonnement (ils l'ont payé, c'est normal). Les
 
 ---
 
-## 2026-10-04 : `CLAUDE.md` : contexte partagé pour Claude
+## 2026-10-04 : `CLAUDE.md` et `GUIDE-FUSION.md` : contexte partagé pour Claude, mode d'emploi des fusions
 
 - **Branche / pull request :** `valentin/claude-md` — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/claude-md
 - **Auteur :** Valentin, avec Claude.
-- **État :** proposé, pas encore fusionné.
+- **État :** proposé, pas encore fusionné. Indépendante des autres PR.
 
 ### Pourquoi
 Chacun de vous travaille avec son propre Claude, et les conversations ne se partagent pas. `CLAUDE.md` est lu automatiquement
 par Claude Code à l'ouverture du dossier : il donne aux deux Claude la même description du projet et les mêmes règles.
+`GUIDE-FUSION.md` explique comment fusionner les pull requests proposées sans connaître Git.
 
 ### Ce que ça change
-- Ajoute `CLAUDE.md` à la racine : but des deux bots, structure, commandes, règles de sécurité (jamais de `.env` ni de clé dans
-  Git), règles pour travailler à deux, et un journal des décisions.
-- Modifie `.gitignore` d'une ligne (`!/CLAUDE.md`) : ton `.gitignore` ignore tout sauf une liste de fichiers, donc sans cette
-  ligne le nouveau fichier n'aurait pas été suivi par Git.
+- **`CLAUDE.md`** (racine) : le projet en une minute, vocabulaire, règles à ne jamais enfreindre (pas de secret dans Git, pas de trading,
+  cadence minimale de pump.fun…), architecture détaillée des deux bots (fichiers, flux d'un call, sélection des callers, paiements par montant
+  unique, essai avec dépôt), limites techniques **mesurées** (cadence de pump.fun, délai de détection), conventions de code, façon de répondre,
+  façon de travailler à deux, choix volontaires à ne pas « corriger », idées non faites.
+- **`GUIDE-FUSION.md`** (racine) : les quatre PR, leur ordre, comment fusionner sur GitHub (« Create a merge commit », jamais squash), tester avant,
+  mettre à jour son PC, conflits, annulation, vérifications après fusion, et un texte à copier pour son Claude.
+- **`.gitignore`** : deux lignes (`!/CLAUDE.md`, `!/GUIDE-FUSION.md`). Ton `.gitignore` ignore tout sauf une liste de fichiers : sans ces lignes,
+  Git n'aurait pas suivi les nouveaux fichiers.
 - **Aucun code des bots n'est touché.**
+- **Règle ajoutée** : chaque modification s'explique dans `CHANGEMENTS.md`, dans le même commit.
 
 ### Comment l'annuler
-Revert de la pull request (voir plus haut). Aucun effet sur les bots.
+Revert de la pull request (voir `GUIDE-FUSION.md`). Aucun effet sur les bots.
+
+### Vérifié, et pas vérifié
+Vérifié : la fusion des quatre branches dans `main` se fait sans conflit et les tests des deux bots passent après fusion (essai fait sur une copie).
+Les chiffres de `CLAUDE.md` viennent des mesures décrites dans les entrées ci-dessus.
