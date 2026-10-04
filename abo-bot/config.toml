@@ -38,6 +38,11 @@ order_minutes = 120
 # Délai entre deux lectures du wallet, en secondes.
 check_s = 20
 
+[calls_bot]
+# Mémoire du bot des calls, lue EN LECTURE SEULE par les commandes /callers, /stats et /etat.
+# Vide : le dossier voisin (../pumpfun-calls-bot/data/callers.db). Un chemin relatif part de ce dossier-ci.
+db_path = ""
+
 [reminders]
 # Rappels avant la fin de l'accès, en heures.
 hours = [48, 24]

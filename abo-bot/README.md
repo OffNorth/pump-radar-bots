@@ -51,6 +51,15 @@ Les administrateurs du channel ne paient pas et ne sont jamais sortis.
 | `/abonnes` | Qui est en essai, abonné, expiré, et le total encaissé |
 | `/offrir @pseudo 30` | Ajoute 30 jours à quelqu'un (ou son identifiant, qu'il obtient avec `/id`) |
 | `/retirer @pseudo` | Coupe l'accès de quelqu'un et le sort |
+| `/callers` | Combien de callers sont suivis par le bot des calls, et les 15 meilleurs (x2 et nombre de calls) |
+| `/stats` | Calls relayés (24 h, 7 jours), taux de x2 observé sur les calls de plus de 3 jours, abonnés et SOL encaissés |
+| `/etat` | Le bot des calls est-il en marche ? (dernier call vu, dernier call relayé, dernière sélection) |
+| `/aide` | Rappelle cette liste |
+
+`/callers`, `/stats` et `/etat` lisent la mémoire du bot des calls (`pumpfun-calls-bot/data/callers.db`) **en lecture seule** :
+les deux bots doivent être dans des dossiers voisins, ou il faut régler `[calls_bot] db_path` dans `config.toml`.
+Le taux de x2 de `/stats` ne compte que les calls relayés il y a 3 à 7 jours (suivi de 72 h terminé) et n'apparaît qu'à partir
+de 10 calls ; « x2 » veut dire que le prix a touché x2 depuis le prix du call, pas qu'on pouvait encaisser x2.
 
 ## Limites à connaître
 

@@ -22,6 +22,56 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `abo-bot` : commandes `/callers`, `/stats`, `/etat`, `/aide` pour les administrateurs
+
+- **Branche :** `valentin/commandes-admin` (à partir de `main`) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/commandes-admin
+- **Auteur :** Valentin, avec Claude.
+- **État :** proposé, pas encore fusionné. **Actif dès la fusion et le relancement de `abo-bot`**, sans aucun réglage à changer.
+
+### Pourquoi
+Les administrateurs ne pouvaient interroger le bot que sur les abonnés (`/abonnes`, `/offrir`, `/retirer`). Pour savoir combien de callers
+sont suivis, si le bot des calls tourne ou si ses calls montent à x2, il fallait ouvrir la console ou la base à la main.
+
+### Ce que ça ajoute (en privé avec le bot, réservé aux administrateurs du channel)
+| Commande | Réponse |
+|---|---|
+| `/callers` | **Nombre de callers suivis** sur le nombre jugé, les 15 meilleurs (x2 et calls), âge de la dernière sélection |
+| `/stats` | Calls relayés (24 h, 7 jours), **taux de x2 observé**, abonnés (essai, abonnés, expirés), SOL encaissés |
+| `/etat` | Le bot des calls est-il en marche ? (dernier call vu sur pump.fun, dernier call relayé, dernière sélection) |
+| `/aide` | Rappelle la liste des commandes (c'est aussi ce que répond `/start` à un administrateur) |
+
+### Comment ça marche
+- **Les deux bots partagent le même bot Telegram**, et seul `abo-bot` lit les messages privés : c'est donc lui qui répond. Il lit la mémoire
+  du bot des calls (`pumpfun-calls-bot/data/callers.db`) **en lecture seule** (ouverture SQLite `mode=ro` : impossible de l'abîmer ; un test vérifie que
+  le fichier n'est pas modifié d'un octet). Aucun changement dans `pumpfun-calls-bot`.
+- **Chemin de la base :** le dossier voisin par défaut. Réglable dans `abo-bot/config.toml`, section `[calls_bot]`, `db_path` (chemin relatif au dossier de `abo-bot`).
+- **Base introuvable ou format changé :** réponse claire au lieu d'une erreur (« Je ne trouve pas la mémoire du bot des calls… »).
+- **`/etat` :** « en marche » si le dernier call vu sur pump.fun date de moins de 5 minutes. Le fil de pump.fun reçoit des calls en continu : plus vieux = bot des
+  calls arrêté ou bloqué (message d'alerte).
+
+### Ce qu'il faut savoir
+- **Le taux de x2 est honnête mais limité :** il ne compte que les calls relayés **il y a 3 à 7 jours** (le suivi de 72 h est terminé, sinon les plus récents le
+  sous-estimeraient) et il n'apparaît qu'à partir de 10 calls. Il se base sur le palier annoncé, relevé toutes les 30 s depuis le prix du call : une pointe brève peut
+  manquer, et **« x2 » veut dire que le prix a touché x2, pas qu'on pouvait encaisser x2** (rappel affiché sous le chiffre). Ce n'est donc pas une preuve de gain pour un abonné.
+- **Dépendance entre les deux bots :** `callsinfo.py` lit les tables `callers`, `calls`, `meta` de `pumpfun-calls-bot/callsbot/store.py`. Si on change leur structure, le test
+  `test_commandes.py` (qui reconstruit la base à partir du vrai `store.py`) le signale.
+- **Les noms de callers sont échappés** avant d'être envoyés (un pseudo ne peut pas casser le message ni y glisser de HTML).
+- **`/stats` n'est pas un rapport financier :** les SOL encaissés ne comptent que les paiements attribués à une commande.
+
+### Comment l'annuler
+Revert de la pull request (voir `GUIDE-FUSION.md`). Rien d'autre à défaire : aucun réglage obligatoire, aucune donnée modifiée.
+
+### Fichiers modifiés
+`abo-bot/abobot/callsinfo.py` (nouveau : lecture seule de la mémoire du bot des calls), `abobot/bot.py` (commandes, textes), `abobot/config.py` (`calls_db_path`),
+`config.toml` (`[calls_bot]`), `README.md` (tableau des commandes), `tests/test_commandes.py` (19 tests), `CLAUDE.md` (section `abo-bot`).
+
+### Vérifié, et pas vérifié
+- Vérifié : 55 tests verts pour `abo-bot` (130 pour le bot des calls, inchangé) ; les tests utilisent une vraie base SQLite avec la structure réelle du bot des calls.
+- **Pas vérifié :** les commandes sur ton bot réel avec ses vraies données (je n'ai pas sa base). Premier essai conseillé : taper `/callers`, `/stats` et `/etat` après
+  quelques heures de fonctionnement et comparer avec `callers.bat`.
+
+---
+
 ## 2026-10-04 : fusion des quatre branches de Valentin dans `main`, et `abo-bot` : dépôt d'essai déduit une seule fois
 
 - **Branche :** directement sur `main`, à la demande du propriétaire du dépôt (fusions avec commit de fusion, puis le correctif).
