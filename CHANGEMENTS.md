@@ -22,6 +22,64 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `pumpfun-calls-bot` : sélection des callers plus fiable
+
+- **Branche :** `valentin/selection-callers` (à partir de `valentin/essai-depot` : fusionner d'abord celle-ci, ou fusionner
+  les deux dans l'ordre) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/selection-callers
+- **Auteur :** Valentin, avec Claude.
+- **État :** proposé, pas encore fusionné. **Actif dès la fusion** (contrairement à l'essai avec dépôt, il n'y a pas
+  d'interrupteur général : les réglages de `config.toml` suffisent à revenir en arrière, voir plus bas).
+
+### Pourquoi
+Le classement pump.fun trie les callers par récompenses reçues, pas par fiabilité : en n'examinant que les 50 premiers, on
+pouvait rater des callers réguliers moins médiatisés. Et un caller excellent une seule semaine (souvent par chance) était
+retenu. On veut des callers qui marchent de façon régulière, avec au moins 60 % de calls à x2 sur 7 jours.
+
+### Ce qui change
+1. **Liste examinée plus large : 100 callers au lieu de 50** (`top`, 200 au plus).
+2. **Seuil à 60 %** de calls à x2 sur 7 jours (le `config.toml` le disait déjà, mais le défaut du code et le README disaient 50 %).
+3. **Régularité sur 30 jours :** en plus, le caller doit avoir au moins 10 calls et au moins 50 % à x2 sur 30 jours
+   (`month_min_calls`, `month_min_x2_pct`). pump.fun renvoie 7 jours et 30 jours dans la même réponse : **aucune requête
+   de plus par caller** (vérifié sur une vraie réponse de l'API : elle contient `daily`, `weekly`, `monthly`, `allTime`).
+   Si les chiffres du mois manquent un jour, ce critère est ignoré : on ne retire personne sur un trou de données.
+4. **Mise à jour automatique de la liste** : elle existait déjà (toutes les 6 h le classement est relu, tous sont rejugés,
+   ajouts et retraits annoncés dans le channel). Ce n'est pas nouveau, mais c'est maintenant écrit dans le README et le
+   `config.toml`, et couvert par un test de cycle complet (un caller sort, un autre entre, sans intervention).
+5. **README à jour** (seuil 60 %, 100 callers, régularité, temps de construction de la liste). Le message d'annonce du bot
+   mentionne aussi le critère des 30 jours.
+
+### Ce qu'il faut savoir
+- **Le relevé des calls est un peu plus lent pendant le jugement de la liste.** Un tour sur deux des requêtes à pump.fun
+  sert aux statistiques des callers. Avec 100 callers, ça dure environ **35 minutes** (au lieu de 17 pour 50), au lancement
+  puis à chaque cycle de 6 h : pendant ce temps un call est relevé toutes les ~20 s au lieu de ~10 s. Le nombre de requêtes
+  par minute n'augmente pas, donc pas de risque de blocage supplémentaire. Si ce délai gêne : remettre `top = 50`.
+- **Il y aura probablement moins de callers retenus** (critère plus strict) mais plus sûrs. Je n'ai pas mesuré combien :
+  la liste réelle s'obtient avec `callers.bat` après le premier cycle.
+- **Pas fait volontairement :** « x2 mesuré depuis le prix du call » reste tel quel (voulu : on relaie des calls de personnes
+  qui marchent, on ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours (le contrôle des 30 jours le complète).
+
+### Comment l'annuler ou l'ajuster (dans `pumpfun-calls-bot/config.toml`, section `[selection]`)
+| Pour… | Réglage |
+|---|---|
+| retirer le contrôle des 30 jours | `check_month = false` |
+| le rendre plus ou moins strict | `month_min_calls`, `month_min_x2_pct` |
+| revenir à 50 callers examinés | `top = 50` |
+| baisser le seuil de la semaine | `min_x2_pct` (60 aujourd'hui) |
+
+Puis relancer le bot. Annulation complète : Revert de la pull request.
+
+### Fichiers modifiés
+`callsbot/config.py` (réglages), `callsbot/pumpfun.py` (une requête, plusieurs périodes), `callsbot/selection.py`
+(verdict avec le mois), `callsbot/bot.py` (utilise la requête commune), `callsbot/message.py` (annonce), `config.toml`,
+`README.md`, tests (`test_bot.py`, `test_config.py`, `test_message.py`, nouveau `test_pumpfun.py`).
+
+### Vérifié, et pas vérifié
+- Vérifié : 123 tests verts pour ce bot (35 pour `abo-bot`) ; le vrai `config.toml` se lit bien ; l'API renvoie bien les 30 jours.
+- **Pas vérifié :** le comportement en vrai avec Telegram et 100 callers. Premier test conseillé : lancer le bot, regarder
+  dans la console « Sélection : 100 callers du classement à juger », attendre la fin (~35 min) et lire le message de bilan.
+
+---
+
 ## 2026-10-04 : `abo-bot` : essai avec dépôt (anti-abus)
 
 - **Branche / pull request :** `valentin/essai-depot` — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/essai-depot

@@ -274,10 +274,14 @@ def format_milestone(call: TrackedCall, milestone: float, multiple: float, links
 
 
 def rule_text(rule: Selection) -> str:
-    return (
+    text = (
         f"Retenu : x2 sur au moins {rule.min_x2_pct:.0f} % des calls, "
-        f"{rule.min_calls} calls minimum sur {rule.window_label}."
+        f"{rule.min_calls} calls minimum sur {rule.window_label}"
     )
+    if rule.check_month and rule.window != "monthly":
+        # Régularité : le critère doit aussi tenir sur 30 jours
+        text += f", et au moins {rule.month_min_x2_pct:.0f} % sur 30 jours ({rule.month_min_calls} calls minimum)"
+    return text + "."
 
 
 def format_selection(good: list[CallerRow], examined: int, rule: Selection) -> str:

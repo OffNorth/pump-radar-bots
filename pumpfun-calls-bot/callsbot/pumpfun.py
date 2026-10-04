@@ -232,3 +232,8 @@ class PumpFun:
 
     async def caller_stats(self, wallet: str, window: str) -> CallerStats | None:
         return parse_stats(await self._get(f"/users/{wallet}/callout-stats"), window)
+
+    async def caller_stats_windows(self, wallet: str, windows: tuple[str, ...]) -> dict[str, CallerStats | None]:
+        """Les statistiques de plusieurs périodes d'un caller en UNE requête (pump.fun les renvoie toutes ensemble)."""
+        raw = await self._get(f"/users/{wallet}/callout-stats")
+        return {window: parse_stats(raw, window) for window in windows}

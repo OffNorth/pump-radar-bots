@@ -36,20 +36,28 @@ n'est jamais écrit dans le journal.
 ## Comment les bons callers sont choisis
 
 - **Point de départ : le classement pump.fun** des callers les mieux récompensés sur
-  7 jours (les « callout rewards » que pump.fun verse aux auteurs de calls). Le bot
-  examine les 50 premiers.
+  7 jours (les « callout rewards » que pump.fun verse aux auteurs de calls). Ce classement
+  est trié par récompenses reçues, pas par fiabilité : le bot en examine donc **les 100
+  premiers** (réglable, 200 au plus) pour ne pas rater un caller régulier peu médiatisé.
 - **Critère : ses calls font x2.** Pour chacun, le bot lit les statistiques que pump.fun
   publie sur son profil. Il est retenu si, sur les 7 derniers jours, il a publié au moins
-  5 calls et qu'au moins 50 % d'entre eux sont montés à x2.
-- **Retrait.** Toutes les 6 heures, le classement est relu et chacun rejugé. Un caller
-  dont la part de calls à x2 passe sous 50 %, ou qui sort du classement, est retiré : ses
-  calls ne sont plus relayés. Il revient de lui-même s'il remplit de nouveau le critère.
+  5 calls et qu'**au moins 60 %** d'entre eux sont montés à x2.
+- **Régularité.** Il doit aussi tenir sur 30 jours : au moins 10 calls et au moins 50 % à x2.
+  Un caller excellent une seule semaine, souvent par chance, est écarté. Ces chiffres
+  viennent de la même requête à pump.fun : aucune requête de plus par caller.
+- **La liste se met à jour toute seule**, sans rien faire. Toutes les 6 heures, le classement
+  est relu et chacun est rejugé : les nouveaux qui remplissent les critères sont **ajoutés**,
+  ceux qui ne les remplissent plus ou qui sortent du classement sont **retirés** (leurs calls
+  ne sont plus relayés). Un caller retiré revient de lui-même s'il remplit de nouveau les
+  critères. Un message dans le channel annonce chaque entrée et chaque sortie.
 - **Le channel est prévenu** : un message résume la liste la première fois, puis un
   message à chaque entrée (➕) ou sortie (➖).
 
-Mesuré le 2 octobre 2026 sur les 43 premiers du classement : 15 remplissaient le critère
-(de 50 % à 100 % de calls à x2), 28 non (de 21 % à 49 %). Ensemble, ces 15 callers
-publient une centaine de calls par jour.
+Mesuré le 2 octobre 2026 sur les 43 premiers du classement, avec l'ancien seuil de 50 %
+sur 7 jours seulement : 15 remplissaient le critère (de 50 % à 100 % de calls à x2), 28 non
+(de 21 % à 49 %). Ensemble, ces 15 callers publient une centaine de calls par jour. Avec le
+seuil actuel (60 % sur 7 jours, plus 50 % sur 30 jours) et une liste plus large, ces chiffres
+changent : la liste réelle est donnée par `callers.bat`.
 
 `callers.bat` affiche la liste actuelle.
 
@@ -101,7 +109,7 @@ Un changement dans la liste :
 
 ```
 ➖ slingoor retiré des bons callers
-x2 sur 41 % de ses 212 calls sur 7 jours (minimum 50 %)
+x2 sur 41 % de ses 212 calls sur 7 jours (minimum 60 %)
 ```
 
 ## Extension Chrome : les messages des grandes personnalités sur J7Tracker
@@ -188,8 +196,8 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 
 ## Comment il se comporte
 
-- **Au premier lancement**, la liste se construit : compter 25 minutes pour juger les
-  50 callers. Les calls d'un caller sont relayés dès qu'il est retenu. Les calls déjà
+- **Au premier lancement**, la liste se construit : compter 35 minutes pour juger les
+  100 callers (un tour sur deux sert au relevé des calls, qui est donc un peu plus lent pendant ce temps). Les calls d'un caller sont relayés dès qu'il est retenu. Les calls déjà
   publiés avant le lancement ne sont pas envoyés.
 - **Jamais deux fois le même call ni la même alerte**, même après un redémarrage (mémoire
   dans `data/callers.db`).
@@ -203,10 +211,13 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 
 | Section | Réglage | Rôle |
 |---|---|---|
-| `[selection]` | `top` | Combien de callers du classement sont examinés (50, au plus 200) |
+| `[selection]` | `top` | Combien de callers du classement sont examinés (100, au plus 200). Chaque caller de plus coûte une requête à pump.fun |
 | | `window` | Période jugée : `daily`, `weekly` (défaut) ou `monthly` |
 | | `min_calls` | Nombre minimal de calls sur la période pour être jugé (5) |
-| | `min_x2_pct` | Part minimale de calls montés à x2 (50). Plus haut = moins de callers, plus sûrs |
+| | `min_x2_pct` | Part minimale de calls montés à x2 (60). Plus haut = moins de callers, plus sûrs |
+| | `check_month` | Régularité : le caller doit aussi tenir sur 30 jours (`true`) |
+| | `month_min_calls` | Sur 30 jours : nombre minimal de calls (10) |
+| | `month_min_x2_pct` | Sur 30 jours : part minimale de calls montés à x2 (50) |
 | | `refresh_hours` | Délai entre deux sélections (6) |
 | | `announce` | Prévenir le channel des entrées et sorties de la liste |
 | | `enabled` | `false` : pas de sélection, seuls les comptes `[[accounts]]` sont suivis |

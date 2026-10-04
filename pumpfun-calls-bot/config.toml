@@ -2,16 +2,29 @@
 # Le bot part du classement pump.fun des callers les mieux récompensés sur 7 jours, juge
 # chacun sur ses statistiques pump.fun, et ne relaie que les calls de ceux qui sont retenus.
 # Un caller est retiré dès qu'il ne remplit plus le critère, ou qu'il sort du classement.
+# La liste se met à jour toute seule : toutes les refresh_hours heures, le classement est relu,
+# chacun est rejugé, les nouveaux qui remplissent le critère sont ajoutés, les autres retirés.
 [selection]
 enabled = true
-# Combien de callers du classement sont examinés (200 au plus).
-top = 50
+# Combien de callers du classement sont examinés (200 au plus). Le classement est trié par
+# récompenses reçues, pas par fiabilité : plus la liste est large, plus on trouve de callers
+# réguliers peu médiatisés. Chaque caller examiné coûte une requête à pump.fun : 100 callers
+# prennent environ 35 minutes à juger (le relevé des calls ralentit pendant ce temps).
+top = 100
 # Période jugée : "daily" (24 heures), "weekly" (7 jours) ou "monthly" (30 jours).
 window = "weekly"
 # Nombre minimal de calls sur la période pour être jugé.
 min_calls = 5
 # Part minimale des calls montés à x2, en pour cent. En dessous, le caller est retiré.
 min_x2_pct = 60
+# Régularité : true = le caller doit aussi tenir sur 30 jours (en plus de la période jugée
+# ci-dessus). Écarte ceux qui n'ont été bons qu'une semaine. Sans effet si window = "monthly".
+check_month = true
+# Sur 30 jours : nombre minimal de calls (un caller trop récent est écarté) ...
+month_min_calls = 10
+# ... et part minimale de calls montés à x2, en pour cent (un peu plus souple que la semaine,
+# car 30 jours lissent la chance).
+month_min_x2_pct = 50
 # Délai entre deux sélections, en heures.
 refresh_hours = 6
 # true : le channel est prévenu quand un caller entre dans la liste ou en sort.

@@ -130,6 +130,33 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(few.good)
         self.assertFalse(judge(None, self.RULE).good)
 
+    def test_month_adds_regularity(self):
+        week = parse_stats({"weekly": {"calloutsWithMultiple": 22, "twoXPercent": 82}}, "weekly")
+
+        def month(calls, pct):
+            return parse_stats({"monthly": {"calloutsWithMultiple": calls, "twoXPercent": pct}}, "monthly")
+
+        rule = Selection(min_calls=5, min_x2_pct=60, month_min_calls=10, month_min_x2_pct=50)
+        ok = judge(week, rule, month(100, 78))
+        self.assertTrue(ok.good)
+        self.assertEqual(ok.reason, "x2 sur 82 % de ses 22 calls sur 7 jours · 78 % sur 30 jours (100 calls)")
+        weak_month = judge(week, rule, month(100, 40))
+        self.assertFalse(weak_month.good)
+        self.assertIn("40 % sur 30 jours", weak_month.reason)
+        self.assertIn("minimum 50 %", weak_month.reason)
+        young = judge(week, rule, month(8, 100))
+        self.assertFalse(young.good)
+        self.assertIn("8 calls sur 30 jours", young.reason)
+        # Mois inconnu : on ne retire personne sur un trou de données
+        self.assertTrue(judge(week, rule, None).good)
+        # Mois désactivé
+        self.assertTrue(judge(week, Selection(check_month=False, min_x2_pct=60), month(100, 5)).good)
+        # La semaine reste éliminatoire, même avec un bon mois
+        self.assertFalse(judge(parse_stats({"weekly": {"calloutsWithMultiple": 22, "twoXPercent": 40}}, "weekly"), rule, month(100, 90)).good)
+        # Période jugée = mois : pas de double contrôle
+        monthly_rule = Selection(window="monthly", min_x2_pct=60)
+        self.assertTrue(judge(month(100, 70), monthly_rule, month(100, 70)).good)
+
     def test_threshold_is_inclusive(self):
         exact = judge(parse_stats({"weekly": {"calloutsWithMultiple": 5, "twoXPercent": 50}}, "weekly"), self.RULE)
         self.assertTrue(exact.good)
@@ -206,7 +233,10 @@ class FormatTest(unittest.TestCase):
         ]
         text = format_selection(rows, 50, Selection())
         self.assertIn("Bons callers : 2 retenus sur 50", text)
-        self.assertIn("x2 sur au moins 50 % des calls, 5 calls minimum sur 7 jours", text)
+        self.assertIn("x2 sur au moins 60 % des calls, 5 calls minimum sur 7 jours", text)
+        self.assertIn("et au moins 50 % sur 30 jours (10 calls minimum)", text)
+        no_month = format_selection(rows, 50, Selection(check_month=False))
+        self.assertNotIn("30 jours", no_month)
         self.assertIn("1. <b>cupsey</b> · 82 % de x2 · 22 calls", text)
         self.assertIn("6. <b>thedetective</b>", text)
         self.assertIn("Aucun caller", format_selection([], 50, Selection()))
