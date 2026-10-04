@@ -6,6 +6,7 @@
 !/GUIDE-FUSION.md
 !/abo-bot/
 !/pumpfun-calls-bot/
+!/CHANGEMENTS.md
 
 # Jamais dans le dépôt : secrets, données, environnements Python
 .env

@@ -1,6 +1,13 @@
 [access]
 # Durée de l'essai gratuit, en jours. Une seule fois par compte Telegram. 0 : pas d'essai.
 trial_days = 7
+# Dépôt demandé pour activer l'essai, en SOL. 0 : essai gratuit, sans rien payer (comportement d'origine).
+# Au-dessus de 0 : la personne doit d'abord envoyer ce dépôt (montant unique, comme un abonnement) ;
+# l'essai démarre à la réception, le dépôt est déduit de son premier abonnement, et un même wallet ne
+# peut activer qu'UN seul essai. Doit rester inférieur au prix de la formule la moins chère.
+# Exemple : 0.05. Attention : une fois activé, les membres déjà présents sans essai sont sortis
+# (comme à la fin d'un essai) jusqu'à ce qu'ils versent le dépôt ou un abonnement.
+trial_deposit_sol = 0
 # true : un membre déjà dans le groupe avant l'arrivée du bot reçoit l'essai dès qu'il
 # écrit dans le groupe, puis doit payer comme les autres. false : le bot ne s'occupe que
 # de ceux qui entrent après son lancement. Les administrateurs ne sont jamais concernés.

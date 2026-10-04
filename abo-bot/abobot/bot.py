@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from .config import LAMPORTS_PER_SOL, Config, Plan
 from .solana import Payment, RpcError
-from .store import Member, Store
+from .store import TRIAL, Member, Store
 from .telegram import TelegramError
 
 log = logging.getLogger("bot")
@@ -150,9 +150,17 @@ class Bot:
 
     # --- accès ---
 
+    @property
+    def deposit_required(self) -> bool:
+        """true : l'essai n'est plus gratuit, il s'active en versant le dépôt (trial_deposit_sol)."""
+        return self.cfg.trial_days > 0 and self.cfg.trial_deposit_lamports > 0
+
     def start_trial(self, m: Member, now: float) -> bool:
-        """Donne l'essai gratuit à qui ne l'a jamais eu. Une seule fois par compte Telegram."""
-        if m.trial_used or self.cfg.trial_days <= 0:
+        """
+        Donne l'essai gratuit à qui ne l'a jamais eu. Une seule fois par compte Telegram.
+        Avec un dépôt exigé, rien n'est donné ici : l'essai démarre quand le dépôt est reçu (credit_trial).
+        """
+        if m.trial_used or self.cfg.trial_days <= 0 or self.deposit_required:
             return False
         m.trial_used, m.until, m.reminded_h = 1, now + self.cfg.trial_days * DAY_S, None
         self.store.update(m.user_id, trial_used=1, until=m.until, reminded_h=None)
@@ -213,9 +221,27 @@ class Bot:
                 log.error("%s est sorti mais reste banni, à débannir à la main si ça dure : %s", user_id, e)
         return True
 
-    async def offer(self, m: Member, intro: str):
+    def needs_deposit(self, m: Member) -> bool:
+        """La personne n'a jamais eu d'essai et l'essai demande un dépôt."""
+        return self.deposit_required and not m.trial_used
+
+    def trial_offer_text(self, intro: str) -> str:
+        return (
+            f"{intro}\n\nPour entrer dans <b>{html.escape(self.chat_title)}</b>, active ton essai de "
+            f"<b>{fmt_days(self.cfg.trial_days)}</b> avec un dépôt de <b>{fmt_sol(self.cfg.trial_deposit_lamports)} SOL</b>.\n\n"
+            "Ce dépôt est <b>déduit de ton premier abonnement</b>. Un seul essai par wallet."
+            f"\n\nFormules ensuite :\n{self.prices_text()}{self.help_line()}"
+        )
+
+    def trial_buttons(self) -> list[list[dict]]:
+        return [[button(f"🎁 Activer l'essai · {fmt_sol(self.cfg.trial_deposit_lamports)} SOL", "trial")]]
+
+    async def offer(self, m: Member, intro: str, reach_id: int | None = None):
+        if self.needs_deposit(m):
+            await self.dm(reach_id or m.user_id, self.trial_offer_text(intro), self.trial_buttons())
+            return
         await self.dm(
-            m.user_id,
+            reach_id or m.user_id,
             f"{intro}\n\nPour revenir dans <b>{html.escape(self.chat_title)}</b>, choisis une formule :\n"
             f"{self.prices_text()}{self.help_line()}",
             self.plan_buttons(),
@@ -246,7 +272,11 @@ class Bot:
             return
         if await self.kick(m.user_id):
             log.info("%s (%s) est entré sans accès : retiré", m.shown, m.user_id)
-            await self.offer(m, f"⛔ Ton accès est terminé : je t'ai retiré du {self.place}.")
+            if self.needs_deposit(m):
+                intro = f"⛔ Tu n'as pas encore d'accès : je t'ai retiré du {self.place}."
+            else:
+                intro = f"⛔ Ton accès est terminé : je t'ai retiré du {self.place}."
+            await self.offer(m, intro)
 
     async def on_join_request(self, request: dict):
         """Lien d'invitation « avec approbation » : le bot répond à la place des admins."""
@@ -266,6 +296,8 @@ class Bot:
         reach = request.get("user_chat_id") or m.user_id
         if started:
             await self.dm(reach, self.welcome_text(m), [[button("💳 Voir les abonnements", "plans")]])
+        elif not allowed and self.needs_deposit(m):
+            await self.offer(m, "👋 Bienvenue !", reach)
         elif not allowed:
             await self.dm(
                 reach,
@@ -290,6 +322,8 @@ class Bot:
             buttons, note = await self.entry_buttons(m)
             label = "➕ Prolonger" if m.paid else "💳 Voir les abonnements"
             await self.dm(m.user_id, self.status_text(m, now) + note, buttons + [[button(label, "plans")]])
+        elif self.needs_deposit(m):
+            await self.offer(m, "👋 Bienvenue !")
         else:
             intro = "⛔ Ton abonnement est terminé." if m.paid else "⛔ Ton essai gratuit est terminé."
             await self.offer(m, intro)
@@ -304,12 +338,26 @@ class Bot:
             self.plan_buttons(),
         )
 
-    def unique_amount(self, plan: Plan, now: float) -> int:
+    def unique_amount(self, base: int, now: float) -> int:
+        """Montant à envoyer pour une commande de `base` lamports : le prix plus un multiple de 0,0001 SOL, jamais déjà donné."""
         taken = self.store.unpaid_amounts(now - MATCH_WINDOW_S)
-        lamports = plan.lamports + AMOUNT_STEP
+        lamports = base + AMOUNT_STEP
         while lamports in taken:
             lamports += AMOUNT_STEP
         return lamports
+
+    def pay_text(self, head: str, lamports: int, note: str = "") -> str:
+        """Consigne de paiement commune aux abonnements et au dépôt d'essai."""
+        return (
+            f"{head}, envoie <b>exactement</b> :\n\n"
+            f"<code>{fmt_sol(lamports)}</code> SOL\n\nà cette adresse (appuie pour copier) :\n\n"
+            f"<code>{self.cfg.wallet}</code>\n\n"
+            "⚠️ C'est ce montant précis qui me dit que le paiement vient de toi : à la décimale près, "
+            "ni plus ni moins. Envoie depuis un wallet (Phantom, Solflare…), pas depuis un exchange "
+            f"qui retire ses frais du montant.{note}\n\n"
+            f"Le montant est réservé pendant {fmt_left(self.cfg.order_minutes * 60)}. "
+            f"Je valide tout seul, environ une minute après ton envoi.{self.help_line()}"
+        )
 
     async def order(self, user: dict, index: int):
         if not 0 <= index < len(self.cfg.plans):
@@ -319,25 +367,41 @@ class Bot:
         m = self.store.touch(user, now)
         expires = now + self.cfg.order_minutes * 60
         current = self.store.pending_order(m.user_id)
-        if current and current.label == plan.label and current.days == plan.days:
+        # Le dépôt d'essai déjà versé est déduit (il reste toujours au moins un pas à payer)
+        base = max(plan.lamports - m.credit_lamports, AMOUNT_STEP)
+        if current and current.kind != TRIAL and current.label == plan.label and current.days == plan.days:
             # Même formule redemandée : même montant, pour ne pas en laisser deux en circulation
             self.store.extend_order(current.id, expires)
             lamports = current.lamports
         else:
             lamports = self.store.create_order(
-                m.user_id, plan.label, plan.days, self.unique_amount(plan, now), now, expires
+                m.user_id, plan.label, plan.days, self.unique_amount(base, now), now, expires
             ).lamports
-        await self.dm(
-            m.user_id,
-            f"Pour <b>{html.escape(plan.label)}</b>, envoie <b>exactement</b> :\n\n"
-            f"<code>{fmt_sol(lamports)}</code> SOL\n\nà cette adresse (appuie pour copier) :\n\n"
-            f"<code>{self.cfg.wallet}</code>\n\n"
-            "⚠️ C'est ce montant précis qui me dit que le paiement vient de toi : à la décimale près, "
-            "ni plus ni moins. Envoie depuis un wallet (Phantom, Solflare…), pas depuis un exchange "
-            "qui retire ses frais du montant.\n\n"
-            f"Le montant est réservé pendant {fmt_left(self.cfg.order_minutes * 60)}. "
-            f"Je valide tout seul, environ une minute après ton envoi.{self.help_line()}",
-        )
+        note = ""
+        if m.credit_lamports:
+            note = f"\n\n🎁 Ton dépôt d'essai ({fmt_sol(m.credit_lamports)} SOL) est déjà déduit de ce prix."
+        await self.dm(m.user_id, self.pay_text(f"Pour <b>{html.escape(plan.label)}</b>", lamports, note))
+
+    async def order_trial(self, user: dict):
+        """Bouton « Activer l'essai » : donne le montant du dépôt à envoyer."""
+        now = self.now()
+        m = self.store.touch(user, now)
+        if not self.deposit_required or m.trial_used:
+            await self.send_plans(user)
+            return
+        expires = now + self.cfg.order_minutes * 60
+        current = self.store.pending_order(m.user_id)
+        if current and current.kind == TRIAL:
+            self.store.extend_order(current.id, expires)  # même dépôt redemandé : même montant
+            lamports = current.lamports
+        else:
+            lamports = self.store.create_order(
+                m.user_id, "Dépôt d'essai", self.cfg.trial_days,
+                self.unique_amount(self.cfg.trial_deposit_lamports, now), now, expires, kind=TRIAL,
+            ).lamports
+        note = "\n\n🎁 Ce dépôt est déduit de ton premier abonnement. Un seul essai par wallet."
+        head = f"Pour activer ton essai de <b>{fmt_days(self.cfg.trial_days)}</b>"
+        await self.dm(m.user_id, self.pay_text(head, lamports, note))
 
     async def on_private(self, message: dict):
         user = message["from"]
@@ -364,6 +428,8 @@ class Bot:
         data = str(query.get("data") or "")
         if data == "plans":
             await self.send_plans(query["from"])
+        elif data == "trial":
+            await self.order_trial(query["from"])
         elif data.startswith("plan:") and data[5:].isdigit():
             await self.order(query["from"], int(data[5:]))
 
@@ -534,6 +600,44 @@ class Bot:
                     await self.credit(payment)
             self.store.set("cursor", signature)
 
+    async def credit_trial(self, payment: Payment, order, m: Member, now: float):
+        """Dépôt d'essai reçu : l'essai démarre, sauf si cette personne ou ce wallet en a déjà eu un."""
+        if m.trial_used or self.store.sender_has_trial(payment.sender):
+            # Le paiement est noté mais n'active rien : l'administrateur décide (remboursement ou /offrir)
+            self.store.record_payment(payment, now)
+            log.warning("Dépôt d'essai refusé pour %s (%s) : essai déjà utilisé", m.shown, m.user_id)
+            await self.dm(
+                m.user_id,
+                "⚠️ J'ai bien reçu ton dépôt, mais cet essai a déjà été utilisé (par toi ou depuis ce wallet), "
+                f"donc je ne le réactive pas.{self.help_line()}",
+                self.plan_buttons(),
+            )
+            await self.tell_owner(
+                f"⚠️ Dépôt d'essai de <b>{fmt_sol(payment.lamports)} SOL</b> refusé : essai déjà utilisé.\n"
+                f"Membre : {html.escape(m.shown)} (<code>{m.user_id}</code>)\nDe : <code>{payment.sender}</code>\n"
+                f"Transaction : <code>{payment.signature}</code>\n\nÀ rembourser, ou /offrir <code>@pseudo 30</code>."
+            )
+            return
+        until = now + self.cfg.trial_days * DAY_S
+        # On ne crédite que le dépôt demandé : le petit supplément du montant unique ne se déduit pas
+        credit = min(payment.lamports, self.cfg.trial_deposit_lamports)
+        self.store.record_payment(payment, now, order, until, credit)
+        m.until, m.trial_used, m.credit_lamports = until, 1, m.credit_lamports + credit
+        log.info(
+            "Dépôt d'essai de %s SOL : %s (%s) essai jusqu'au %s", fmt_sol(payment.lamports), m.shown, m.user_id, fmt_date(until)
+        )
+        buttons, note = await self.entry_buttons(m)
+        await self.dm(
+            m.user_id,
+            f"✅ Dépôt reçu, ton essai est activé !\n\n{self.status_text(m, now)}\n\n"
+            f"Ton dépôt de <b>{fmt_sol(credit)} SOL</b> sera déduit de ton premier abonnement.{note}",
+            buttons + [[button("💳 Voir les abonnements", "plans")]],
+        )
+        await self.tell_owner(
+            f"🎁 Dépôt d'essai de <b>{fmt_sol(payment.lamports)} SOL</b> : {html.escape(m.shown)} "
+            f"(<code>{m.user_id}</code>), essai jusqu'au {fmt_date(until)}."
+        )
+
     async def credit(self, payment: Payment):
         now = self.now()
         order = self.store.match_order(payment.lamports, now - MATCH_WINDOW_S)
@@ -548,6 +652,9 @@ class Bot:
                 )
             return
         m = self.store.member(order.user_id)
+        if order.kind == TRIAL:
+            await self.credit_trial(payment, order, m, now)
+            return
         until = max(now, m.until) + order.days * DAY_S
         self.store.record_payment(payment, now, order, until)
         m.until, m.paid = until, 1

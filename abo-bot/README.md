@@ -17,6 +17,19 @@ Sans rien mettre dans `.env`, le bot reprend le token et le channel du bot des c
 
 Le bot doit être administrateur du channel avec les droits « bannir des utilisateurs » et « inviter par lien ». Le channel doit être privé.
 
+## Essai avec dépôt (anti-abus, facultatif)
+
+Par défaut l'essai est gratuit : quelqu'un peut en refaire un avec un autre compte Telegram. Pour l'éviter,
+mets `trial_deposit_sol = 0.05` (par exemple) dans `config.toml`, section `[access]` :
+
+1. À `/start`, la personne ne reçoit plus l'essai : le bot lui propose de l'activer avec un dépôt (bouton « Activer l'essai »).
+2. Elle envoie le montant exact demandé (unique, comme pour un abonnement). Le bot le valide tout seul.
+3. L'essai démarre alors, avec son lien d'entrée. Le dépôt est **déduit de son premier abonnement**.
+4. **Un wallet = un essai.** Si un wallet déjà utilisé revient avec un autre compte Telegram, l'essai n'est pas activé : le bot te prévient avec l'adresse et la transaction, à toi de rembourser ou de faire `/offrir`.
+
+À savoir : les membres déjà dans le groupe sans essai sont sortis dès l'activation (comme à la fin d'un essai).
+Le dépôt reste acquis même si la personne ne s'abonne jamais ensuite. Remets `0` pour revenir à l'essai gratuit.
+
 ## Ce que voit un membre
 
 - Il ouvre le bot et envoie `/start` : il reçoit un lien d'entrée personnel (une seule utilisation) et son essai démarre.

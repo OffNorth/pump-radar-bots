@@ -58,9 +58,9 @@ class FakeRpc:
         self.txs: dict[str, Payment | None] = {}
         self.broken: set[str] = set()
 
-    def add(self, signature, lamports, err=None):
+    def add(self, signature, lamports, err=None, sender="Sender111"):
         self.chain.append({"signature": signature, "err": err})
-        self.txs[signature] = Payment(signature, lamports, "Sender111") if lamports > 0 else None
+        self.txs[signature] = Payment(signature, lamports, sender) if lamports > 0 else None
 
     async def signatures(self, address, until=None, limit=1000):
         newest_first = list(reversed(self.chain))
