@@ -76,10 +76,17 @@ min_followers = 1000
 
 [polling]
 # Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls, en
-# secondes. 15 a tenu 30 minutes sans blocage. 10 (le minimum accepté) a tenu un essai de
-# 8 minutes : plus rapide, mais un blocage de pump.fun coûte plusieurs minutes de calls.
-# Si « pump.fun limite les requêtes » apparaît dans la console, remets 15.
-interval_s = 10
+# secondes. C'est ce délai qui fixe la rapidité du bot : un call est vu en moyenne après la moitié
+# de ce délai (3,75 s à 7,5 s, 5 s à 10 s). pump.fun tolère environ 10 requêtes par minute : 7,5 s en
+# fait 8 par minute (le minimum accepté). À 5 s, pump.fun a bloqué au bout de 80 secondes.
+# Si pump.fun bloque quand même, le bot passe seul à 10 s jusqu'au prochain démarrage (un blocage
+# coûte plusieurs minutes de calls). Si « Cadence ramenée » revient souvent dans la console,
+# mets 10 ici.
+interval_s = 7.5
+# Temps maximal accordé à la fiche du token (nom, liquidité, détenteurs) avant d'envoyer le call,
+# en secondes. Passé ce délai le call part sans la fiche, plutôt que d'attendre. Normalement elle
+# répond en 0,1 s ; ce plafond ne joue que si Jupiter ou DexScreener sont lents.
+lookup_timeout_s = 2
 # Un call découvert plus tard que ça n'est pas envoyé, en minutes.
 max_age_min = 30
 # Ne relayer que les calls où le caller a mis au moins cette somme, en dollars (0 : tous).

@@ -22,6 +22,69 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `pumpfun-calls-bot` : relais des calls plus rapide
+
+- **Branche :** `valentin/vitesse-relais` (à partir de `valentin/selection-callers`, elle-même à partir de
+  `valentin/essai-depot` : fusionner dans cet ordre) — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/vitesse-relais
+- **Auteur :** Valentin, avec Claude.
+- **État :** proposé, pas encore fusionné. **Actif dès la fusion**, avec repli automatique si pump.fun bloque.
+
+### Pourquoi
+Plus tôt la notification arrive, plus tôt on est sur le graphique. Avant de changer quoi que ce soit, j'ai mesuré d'où vient le
+retard, sur 99 807 calls de pump.fun des dernières 24 h (relevés toutes les 7,5 s par un autre bot) :
+
+| Étape | Mesure | Conclusion |
+|---|---|---|
+| Publication d'un call → vu par le bot | médiane **4,5 s**, 90 % des calls sous 7,6 s | c'est l'étape qui domine |
+| Flux de pump.fun | non mis en cache (`cf-cache-status: DYNAMIC`), répond en 0,2 s | il est frais : seul le rythme de relevé compte |
+| Fiche du token (Jupiter, DexScreener) | 30 à 150 ms | pas un frein en temps normal, mais pouvait bloquer 4 à 12 s si lent |
+| Envoi Telegram | **pas mesuré** (je n'ai pas le token) | à vérifier chez toi : voir « Pas vérifié » |
+
+Un call est vu en moyenne après **la moitié du délai entre deux relevés**, plus moins d'une seconde de publication. Le levier est
+donc le rythme de relevé, limité par pump.fun (environ 10 requêtes par minute tolérées : mesuré à 5 s = bloqué, à 6 s = passe).
+
+### Ce qui change
+1. **Relevé toutes les 7,5 s au lieu de 10** (`interval_s`, nouveau minimum 7,5). Détection moyenne : environ 5,7 s → 4,5 s
+   (gain d'environ 1,2 s par call, 2,5 s dans le pire cas). 8 requêtes par minute : marge de 20 % sous la limite.
+2. **Repli automatique** : au premier blocage de pump.fun (HTTP 429), le bot passe seul à 10 s jusqu'au prochain démarrage et
+   l'écrit dans la console (« Cadence ramenée »). Le blocage coûte le délai demandé par pump.fun (jusqu'à 10 minutes de calls
+   perdus) **une seule fois**, pas en boucle.
+3. **Le flux passe avant les statistiques pendant le jugement de la liste** (sélection des callers) : deux relevés du flux
+   pour une requête de statistiques, au lieu d'un pour un. Sans cela, avec 100 callers à juger, le relevé tombait à 15 s pendant
+   ~35 min toutes les 6 h. Maintenant ~11 s. Tant qu'aucun caller n'est retenu (premier lancement), rien n'est à relayer :
+   la liste se bâtit à un pour un, comme avant.
+4. **Fiches de token demandées en parallèle** pour tous les calls d'un même relevé, avec un plafond de 2 s
+   (`lookup_timeout_s`) : un call ne reste plus bloqué derrière une fiche lente ou derrière les calls précédents, il part
+   sans la fiche (nom, liquidité, détenteurs) si elle tarde. L'envoi garde l'ordre des calls.
+
+### Pourquoi on ne peut pas aller plus vite
+Descendre sous 7,5 s fait dépasser la limite de pump.fun : mesuré, à 5 s le blocage arrive en 80 secondes, et un blocage
+fait perdre plus de calls que ce que le gain de rapidité en rapporterait. Pas touché aux alertes de paliers (x2, x5…) :
+leur prix vient de DexScreener, rafraîchi toutes les 30 s par le site lui-même, donc relever plus vite ne servirait à rien.
+Aller plus loin demanderait une autre source de calls (flux en temps réel, si pump.fun en offre un), à étudier à part.
+
+### Comment l'ajuster ou l'annuler (`pumpfun-calls-bot/config.toml`, section `[polling]`)
+| Pour… | Réglage |
+|---|---|
+| revenir à l'ancienne cadence | `interval_s = 10` |
+| plus de sécurité contre les blocages | `interval_s = 10` (ou plus) |
+| laisser plus de temps aux fiches de token | `lookup_timeout_s` (2 s) |
+
+Annulation complète : Revert de la pull request.
+
+### Fichiers modifiés
+`callsbot/config.py` (minimum 7,5 s, nouveau réglage), `callsbot/bot.py` (priorité du flux, repli, fiches parallèles),
+`config.toml`, `README.md` (cadence, vitesse), tests (`test_bot.py` nouvelle classe `SpeedTest`, `test_config.py`).
+
+### Vérifié, et pas vérifié
+- Vérifié : 130 tests verts pour ce bot (35 pour `abo-bot`), dont le repli après blocage, la priorité du flux, le plafond
+  de la fiche et le parallélisme (trois fiches de 0,1 s en 0,1 s et non 0,3 s).
+- **Pas vérifié :** le bot réel avec Telegram. Deux choses à regarder chez toi : (1) qu'aucun « Cadence ramenée » n'apparaît
+  dans la console après quelques heures ; (2) le délai réel entre « Call posté il y a X s » et l'arrivée du message, qui dépend
+  aussi de Telegram (non mesuré ici).
+
+---
+
 ## 2026-10-04 : `pumpfun-calls-bot` : sélection des callers plus fiable
 
 - **Branche :** `valentin/selection-callers` (à partir de `valentin/essai-depot` : fusionner d'abord celle-ci, ou fusionner

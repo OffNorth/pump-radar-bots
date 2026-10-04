@@ -16,10 +16,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # Adresse Solana : 32 octets en base58
 WALLET_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
-# Écart minimal accepté entre deux requêtes à pump.fun. Mesuré le 2 octobre 2026 : à 15 s
-# (le réglage par défaut), aucun blocage en 30 minutes ; à 10 s, aucun blocage sur un essai
-# de 8 minutes ; à 5 s, blocage dès la 17e requête (80 secondes).
-MIN_INTERVAL_S = 10.0
+# Écart minimal accepté entre deux requêtes à pump.fun. Mesuré le 2 octobre 2026 : à 15 s,
+# aucun blocage en 30 minutes ; à 10 s, aucun blocage sur un essai de 8 minutes ; à 5 s, blocage
+# dès la 17e requête (80 secondes, soit environ 12 par minute). pump.fun tolère donc environ 10
+# requêtes par minute : à 7,5 s on en fait 8 par minute, avec une marge. Mesuré aussi sur un
+# autre bot de Valentin : une requête toutes les 6 s passe, plus rapide est bloqué (HTTP 429).
+# Si un blocage survient quand même, le bot repasse seul à SAFE_INTERVAL_S (voir bot.py).
+MIN_INTERVAL_S = 7.5
 
 WINDOWS = {"daily": "24 heures", "weekly": "7 jours", "monthly": "30 jours"}
 MAX_TOP = 200  # taille maximale d'une page du classement
@@ -119,7 +122,10 @@ class Config:
     selection: Selection = field(default_factory=Selection)
     alerts: Alerts = field(default_factory=Alerts)
     extension: Extension = field(default_factory=Extension)
-    interval_s: float = 15.0
+    interval_s: float = 7.5
+    # Temps maximal accordé à la fiche du token (Jupiter / DexScreener) avant d'envoyer le call :
+    # passé ce délai le call part sans la fiche, plutôt que d'attendre. En temps normal elle répond en 0,1 s.
+    lookup_timeout_s: float = 2.0
     max_age_min: float = 30.0
     min_position_usd: float = 0.0
     link_preview: bool = False
@@ -256,7 +262,8 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         selection=selection,
         alerts=_alerts(raw.get("alerts") or {}),
         extension=_extension(raw.get("extension") or {}),
-        interval_s=_number(polling, "interval_s", 15.0, MIN_INTERVAL_S, "polling"),
+        interval_s=_number(polling, "interval_s", 7.5, MIN_INTERVAL_S, "polling"),
+        lookup_timeout_s=_number(polling, "lookup_timeout_s", 2.0, 0.5, "polling", 15.0),
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
         min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
         link_preview=_flag(message, "link_preview", False, "message"),

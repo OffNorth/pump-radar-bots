@@ -35,6 +35,13 @@ REMINDER_EVERY_S = 600.0
 HEARTBEAT_EVERY_S = 3600.0
 # Pages du flux relues au plus pour rattraper un retard (50 calls par page, une requête chacune)
 MAX_FEED_PAGES = 3
+# Cadence de repli : après un blocage de pump.fun (HTTP 429) à une cadence plus rapide, le bot
+# passe à cet écart (en secondes) jusqu'au prochain démarrage. 10 s a tenu 8 minutes sans blocage.
+SAFE_INTERVAL_S = 10.0
+# Pendant le jugement de la liste des callers, combien de relevés du flux pour une requête de
+# statistiques, quand il y a des callers à relayer : le flux passe avant (plus tôt on voit le call,
+# plus tôt on est sur le graphique). Sans caller suivi, un sur un : rien à relayer, la liste se bâtit vite.
+FEED_PER_STATS = 2
 
 
 class Bot:
@@ -60,7 +67,8 @@ class Bot:
         self.pinned = {account.wallet: account for account in cfg.accounts}
         self.good: dict[str, CallerRow] = {}
         self.good_wallets: dict[str, CallerRow] = {}
-        self._stats_turn = False
+        # Relevés du flux depuis la dernière requête de statistiques (grand au départ : on commence par les statistiques)
+        self._feed_streak = 99
         self._feed_busy = False  # le dernier relevé a dû lire plusieurs pages
         self._last_problem = ("", 0.0)
         self.reload_good()
@@ -163,8 +171,18 @@ class Bot:
 
     # --- relais des calls --------------------------------------------------------------
 
-    async def publish(self, callout: Callout, caller: str, record: str):
-        token = await self.tokens.lookup(callout.mint)
+    async def lookup_token(self, mint: str):
+        """Fiche du token, au plus lookup_timeout_s : passé ce délai le call part sans fiche (None)."""
+        try:
+            return await asyncio.wait_for(self.tokens.lookup(mint), self.cfg.lookup_timeout_s)
+        except asyncio.TimeoutError:
+            log.info("Fiche de %s trop lente (plus de %.1f s) : le call part sans elle", mint, self.cfg.lookup_timeout_s)
+            return None
+
+    async def publish(self, callout: Callout, caller: str, record: str, token=None, looked_up: bool = False):
+        # La fiche est normalement demandée d'avance pour tous les calls du relevé à la fois (poll_feed)
+        if not looked_up:
+            token = await self.lookup_token(callout.mint)
         text = format_call(caller, callout, token, self.cfg.links, self.now(), record)
         message_id = await self.sender.send(text)
         self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
@@ -206,6 +224,10 @@ class Bot:
         todo = self.pending + sorted((c for c in followed if c.id not in known), key=lambda c: c.created_ts)
         self.pending = []
         sent = 0
+        # Les fiches de tous les calls à envoyer sont demandées en même temps : plusieurs calls dans le même
+        # relevé n'attendent plus les fiches les uns des autres. L'envoi, lui, garde l'ordre des calls.
+        wanted = [c for c in todo if self.author(c) and self.now() - c.created_ts <= self.cfg.max_age_min * 60]
+        tokens = dict(zip((c.id for c in wanted), await asyncio.gather(*(self.lookup_token(c.mint) for c in wanted))))
         for i, callout in enumerate(todo):
             author = self.author(callout)
             if author is None:
@@ -217,7 +239,7 @@ class Bot:
                 log.info("%s : call sur %s trop ancien (%.0f min), non envoyé", caller, callout.mint, age / 60)
                 continue
             try:
-                await self.publish(callout, caller, record)
+                await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
             except SendError as e:
                 self._warn(f"Call de {caller} sur {callout.mint} non envoyé : {e}")
                 self.pending = todo[i:]  # retentés au prochain relevé, dans le même ordre
@@ -282,13 +304,25 @@ class Bot:
         if self.selection_due():
             await self.start_selection()
             return
-        # Un tour sur deux pour les statistiques, sauf si le flux a du retard à rattraper
-        if self.queue and not self._stats_turn and not self._feed_busy:
-            self._stats_turn = True
+        # Le flux passe avant les statistiques : FEED_PER_STATS relevés pour une requête de statistiques
+        # quand il y a des callers à relayer (un sur un sinon), et jamais de statistiques si le flux a du retard
+        feed_per_stats = FEED_PER_STATS if (self.good or self.pinned) else 1
+        if self.queue and self._feed_streak >= feed_per_stats and not self._feed_busy:
+            self._feed_streak = 0
             await self.evaluate_next()
             return
-        self._stats_turn = False
+        self._feed_streak += 1
         await self.poll_feed()
+
+    def slow_down(self):
+        """Premier blocage à une cadence rapide : le bot repasse à SAFE_INTERVAL_S jusqu'au prochain démarrage."""
+        gap = getattr(self.pump, "min_gap_s", None)
+        if gap is not None and gap < SAFE_INTERVAL_S:
+            self.pump.min_gap_s = SAFE_INTERVAL_S
+            log.warning(
+                "Cadence ramenée de %.1f s à %.0f s jusqu'au prochain démarrage (pump.fun a bloqué la cadence rapide)",
+                gap, SAFE_INTERVAL_S,
+            )
 
     async def pump_loop(self):
         failures = 0
@@ -303,6 +337,7 @@ class Bot:
             except RateLimited as e:
                 pause = min(max(e.retry_after, self.cfg.interval_s), MAX_PAUSE_S)
                 log.warning("pump.fun limite les requêtes : pause de %.0f s", pause)
+                self.slow_down()
             except ApiError as e:
                 failures += 1
                 pause = min(self.cfg.interval_s * 2 ** min(failures, 5), 300.0)

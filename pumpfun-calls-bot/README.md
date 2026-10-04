@@ -225,7 +225,8 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `track_hours` | Durée de suivi d'un call après sa publication (72) |
 | | `check_s` | Délai entre deux relevés de prix (30, qui est aussi le minimum) |
 | | `image_from` | Palier à partir duquel l'alerte part avec l'image du call (5 ; 0 : jamais) |
-| `[polling]` | `interval_s` | Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls (15, au moins 10) |
+| `[polling]` | `interval_s` | Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls (7,5 ; au moins 7,5). Un call est vu en moyenne après la moitié de ce délai |
+| | `lookup_timeout_s` | Temps maximal accordé à la fiche du token avant d'envoyer le call (2). Passé ce délai, le call part sans la fiche |
 | | `max_age_min` | Âge au-delà duquel un call n'est plus envoyé (30) |
 | | `min_position_usd` | Ne relayer que les calls où le caller a mis au moins cette somme (0 : tous) |
 | `[message]` | `links` | Les liens sous chaque message ; `{mint}` est remplacé par l'adresse du token |
@@ -252,9 +253,13 @@ affiché de cette façon est considéré comme traité et ne sera pas envoyé en
   s'en accommode (calls, paliers et image du call sont datés à l'heure de pump.fun).
 - **Cadence plafonnée par pump.fun.** Mesuré le 2 octobre 2026 : une requête toutes les
   15 s a tenu 30 minutes sans blocage ; une toutes les 5 s a été bloquée au bout de
-  80 secondes. Une toutes les 10 s a tenu 8 minutes, mais depuis un navigateur et non
-  depuis le bot : `interval_s = 10` est accepté, sans garantie. Si un blocage survient,
-  le bot attend le délai demandé puis reprend ; les calls publiés entre-temps sont perdus.
+  80 secondes (environ 12 requêtes par minute). pump.fun tolère donc environ 10 requêtes par
+  minute : la cadence par défaut de 7,5 s en fait 8, avec une marge. Si un blocage survient quand
+  même, le bot attend le délai demandé, **passe seul à 10 s jusqu'au prochain démarrage**, puis
+  reprend ; les calls publiés pendant le blocage sont perdus.
+- **Vitesse.** Un call est vu en moyenne après la moitié de `interval_s` (3,75 s à 7,5 s), plus le
+  temps de publication de pump.fun (moins d'une seconde). Pendant le jugement de la liste des
+  callers, le flux passe avant : deux relevés pour une requête de statistiques.
 - **Calls sans position.** Le flux lu par le bot ne contient que les calls dont l'auteur
   détient le token. Un call publié sans position n'est pas vu.
 - **Solana uniquement.** Les calls sur d'autres chaînes ne sont pas relayés.
