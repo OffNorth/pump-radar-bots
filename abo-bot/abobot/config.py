@@ -39,6 +39,9 @@ class Plan:
 @dataclass
 class Config:
     trial_days: float = 7.0
+    # Dépôt demandé pour activer l'essai, en lamports (0 : essai gratuit sans rien payer).
+    # Il est déduit du premier abonnement, et un même wallet ne sert qu'à un seul essai.
+    trial_deposit_lamports: int = 0
     # true : un membre déjà présent, vu quand il écrit dans le groupe, reçoit lui aussi l'essai
     enroll_on_message: bool = True
     plans: list[Plan] = field(default_factory=lambda: [Plan("1 mois", 30.0, LAMPORTS_PER_SOL)])
@@ -107,6 +110,22 @@ def _plans(raw: dict) -> list[Plan]:
     return plans
 
 
+def _deposit(access: dict, plans: list[Plan]) -> int:
+    """Dépôt d'essai [access] trial_deposit_sol, converti en lamports. 0 : pas de dépôt."""
+    value = access.get("trial_deposit_sol", 0)
+    try:
+        # Passage par le texte, comme pour les formules : 0.05 SOL = 50 000 000 lamports exactement
+        lamports = int(Decimal(str(value)) * LAMPORTS_PER_SOL)
+    except (InvalidOperation, ValueError):
+        raise ConfigError("[access] trial_deposit_sol doit être un nombre de SOL") from None
+    if isinstance(value, bool) or lamports < 0:
+        raise ConfigError("[access] trial_deposit_sol doit être un nombre de SOL, 0 ou plus")
+    # Le dépôt est déduit du premier abonnement : il doit rester quelque chose à payer
+    if lamports and lamports >= min(p.lamports for p in plans):
+        raise ConfigError("[access] trial_deposit_sol doit être inférieur au prix de la formule la moins chère")
+    return lamports
+
+
 def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     access = raw.get("access") or {}
     payment = raw.get("payment") or {}
@@ -125,10 +144,12 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     if not isinstance(hours, list) or any(isinstance(h, bool) or not isinstance(h, (int, float)) or h <= 0 for h in hours):
         raise ConfigError("[reminders] hours doit être une liste d'heures, par exemple [48, 24]")
 
+    plans = _plans(raw)
     return Config(
         trial_days=_number(access, "trial_days", 7.0, 0.0, "access"),
+        trial_deposit_lamports=_deposit(access, plans),
         enroll_on_message=_flag(access, "enroll_on_message", True, "access"),
-        plans=_plans(raw),
+        plans=plans,
         wallet=wallet,
         rpc_url=rpc_url,
         order_minutes=_number(payment, "order_minutes", 120.0, 10.0, "payment"),

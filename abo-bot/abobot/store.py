@@ -18,6 +18,10 @@ PAID = "paye"
 EXPIRED = "expire"
 CANCELLED = "annule"  # remplacée par une autre formule
 
+# Nature d'une commande : un abonnement, ou le dépôt qui active l'essai
+PLAN = "plan"
+TRIAL = "essai"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members (
     user_id     INTEGER PRIMARY KEY,
@@ -29,7 +33,8 @@ CREATE TABLE IF NOT EXISTS members (
     paid        INTEGER NOT NULL DEFAULT 0,
     in_chat     INTEGER NOT NULL DEFAULT 0,
     reminded_h  REAL,
-    invite_link TEXT
+    invite_link TEXT,
+    credit_lamports INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS orders (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -40,7 +45,8 @@ CREATE TABLE IF NOT EXISTS orders (
     created_ts REAL NOT NULL,
     expires_ts REAL NOT NULL,
     status     TEXT NOT NULL,
-    signature  TEXT
+    signature  TEXT,
+    kind       TEXT NOT NULL DEFAULT 'plan'
 );
 CREATE INDEX IF NOT EXISTS orders_lamports ON orders (lamports);
 CREATE TABLE IF NOT EXISTS payments (
@@ -57,7 +63,7 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
-MEMBER_FIELDS = {"trial_used", "until", "paid", "in_chat", "reminded_h", "invite_link"}
+MEMBER_FIELDS = {"trial_used", "until", "paid", "in_chat", "reminded_h", "invite_link", "credit_lamports"}
 
 
 @dataclass
@@ -72,6 +78,7 @@ class Member:
     in_chat: int
     reminded_h: float | None
     invite_link: str | None
+    credit_lamports: int = 0  # dépôt d'essai versé, à déduire du prochain abonnement
 
     @property
     def shown(self) -> str:
@@ -90,6 +97,7 @@ class Order:
     expires_ts: float
     status: str
     signature: str | None
+    kind: str = PLAN
 
 
 class Store:
@@ -99,7 +107,18 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
         self.db.commit()
+
+    def _migrate(self):
+        """Ajoute les colonnes apparues depuis la première version à une base déjà existante."""
+        for table, column, definition in (
+            ("members", "credit_lamports", "INTEGER NOT NULL DEFAULT 0"),
+            ("orders", "kind", "TEXT NOT NULL DEFAULT 'plan'"),
+        ):
+            columns = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def close(self):
         self.db.close()
@@ -167,15 +186,17 @@ class Store:
         ).fetchall()
         return {row["lamports"] for row in rows}
 
-    def create_order(self, user_id: int, label: str, days: float, lamports: int, now: float, expires_ts: float) -> Order:
+    def create_order(
+        self, user_id: int, label: str, days: float, lamports: int, now: float, expires_ts: float, kind: str = PLAN
+    ) -> Order:
         with self.db:
             self.db.execute(
                 "UPDATE orders SET status = ? WHERE user_id = ? AND status = ?", (CANCELLED, user_id, PENDING)
             )
             cursor = self.db.execute(
-                "INSERT INTO orders (user_id, label, days, lamports, created_ts, expires_ts, status)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user_id, label, days, lamports, now, expires_ts, PENDING),
+                "INSERT INTO orders (user_id, label, days, lamports, created_ts, expires_ts, status, kind)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, label, days, lamports, now, expires_ts, PENDING, kind),
             )
         return Order(**self.db.execute("SELECT * FROM orders WHERE id = ?", (cursor.lastrowid,)).fetchone())
 
@@ -206,8 +227,21 @@ class Store:
     def has_payment(self, signature: str) -> bool:
         return self.db.execute("SELECT 1 FROM payments WHERE signature = ?", (signature,)).fetchone() is not None
 
-    def record_payment(self, payment: Payment, now: float, order: Order | None = None, until: float = 0.0):
-        """Note le paiement et, s'il règle une commande, prolonge l'accès : tout ou rien."""
+    def sender_has_trial(self, sender: str) -> bool:
+        """Ce wallet a-t-il déjà payé le dépôt d'un essai ? Un wallet = un essai."""
+        return self.db.execute(
+            "SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.sender = ? AND o.kind = ?",
+            (sender, TRIAL),
+        ).fetchone() is not None
+
+    def record_payment(
+        self, payment: Payment, now: float, order: Order | None = None, until: float = 0.0, credit: int = 0
+    ):
+        """
+        Note le paiement et, s'il règle une commande, prolonge l'accès : tout ou rien.
+        Dépôt d'essai : l'essai démarre et `credit` est gardé pour le premier abonnement.
+        Abonnement : l'accès est prolongé et le crédit de dépôt, consommé.
+        """
         with self.db:
             self.db.execute(
                 "INSERT INTO payments (signature, lamports, sender, ts, order_id, user_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -218,10 +252,18 @@ class Store:
                 self.db.execute(
                     "UPDATE orders SET status = ?, signature = ? WHERE id = ?", (PAID, payment.signature, order.id)
                 )
-                self.db.execute(
-                    "UPDATE members SET until = ?, paid = 1, trial_used = 1, reminded_h = NULL WHERE user_id = ?",
-                    (until, order.user_id),
-                )
+                if order.kind == TRIAL:
+                    self.db.execute(
+                        "UPDATE members SET until = ?, trial_used = 1, credit_lamports = credit_lamports + ?,"
+                        " reminded_h = NULL WHERE user_id = ?",
+                        (until, credit, order.user_id),
+                    )
+                else:
+                    self.db.execute(
+                        "UPDATE members SET until = ?, paid = 1, trial_used = 1, credit_lamports = 0,"
+                        " reminded_h = NULL WHERE user_id = ?",
+                        (until, order.user_id),
+                    )
 
     def revenue(self) -> tuple[int, int]:
         """Nombre de paiements attribués à une commande et leur total en lamports."""
