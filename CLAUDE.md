@@ -131,7 +131,8 @@ tests/                  unittest avec faux Telegram et faux RPC
 - **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé : `/abonnes`, `/offrir`, `/retirer`, et
   `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/etat` (le bot des calls tourne-t-il ?), `/aide`. **C'est `abo-bot` qui répond**,
   car c'est le seul à lire les messages privés (les deux bots partagent le même bot Telegram). Pour `/callers`, `/stats` et `/etat`, il lit
-  `pumpfun-calls-bot/data/callers.db` **en lecture seule** (`[calls_bot] db_path`). Ne jamais écrire dans cette base depuis `abo-bot`. Si la structure
+  `pumpfun-calls-bot/data/callers.db` **en lecture seule** (`[calls_bot] db_path`) et son `config.toml` (seuil `min_x2_pct`, `refresh_hours`) : un caller n'est compté
+  comme suivi que s'il est retenu **et** au-dessus du seuil actuel, comme le fait `Bot.reload_good` du bot des calls (la base garde « retenu » jusqu'à la prochaine sélection). Ne jamais écrire dans cette base depuis `abo-bot`. Si la structure
   des tables `callers`, `calls`, `meta` change dans `pumpfun-calls-bot/callsbot/store.py`, adapte `abobot/callsinfo.py` (le test `test_commandes.py` le signale).
 - **Le propriétaire du groupe est prévenu en privé** à chaque paiement ; il doit avoir ouvert le bot une fois (`/start`).
 - Les paiements en **SOL uniquement** sont vus (pas les USDC).

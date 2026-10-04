@@ -12,6 +12,7 @@ meta). Si cette structure change, une erreur claire est renvoyée (CallsDbError)
 from __future__ import annotations
 
 import sqlite3
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,12 +24,21 @@ SENT = "envoye"
 TRACK_S = 72 * 3600.0
 # Taux de x2 : en dessous de ce nombre de calls, le pourcentage ne veut rien dire
 MIN_CALLS_FOR_RATE = 10
+# Valeurs du bot des calls quand son config.toml est illisible (ce sont les défauts de son code)
+DEFAULT_MIN_X2_PCT = 60.0
+DEFAULT_REFRESH_HOURS = 6.0
 # Le fil de pump.fun reçoit des calls en continu : un dernier call vu plus vieux que ça = bot des calls arrêté ou bloqué
 FEED_STALE_S = 300.0
 
 
 class CallsDbError(Exception):
     """La mémoire du bot des calls est introuvable ou n'a pas le format attendu. Le message est lisible tel quel."""
+
+
+@dataclass(frozen=True)
+class CallsSettings:
+    min_x2_pct: float  # seuil de x2 en dessous duquel le bot des calls NE RELAIE PLUS un caller
+    refresh_hours: float  # délai entre deux sélections
 
 
 @dataclass(frozen=True)
@@ -41,7 +51,8 @@ class FollowedCaller:
 
 @dataclass(frozen=True)
 class CallersOverview:
-    followed: list[FollowedCaller]  # les callers retenus, les meilleurs d'abord
+    followed: list[FollowedCaller]  # les callers dont le bot des calls relaie VRAIMENT les calls, les meilleurs d'abord
+    below_threshold: int  # retenus à une ancienne sélection mais sous le seuil actuel : plus relayés, retirés à la prochaine
     judged: int  # callers jugés à la dernière sélection (retenus ou non)
     selection_ts: float | None  # fin de la dernière sélection complète
 
@@ -96,14 +107,41 @@ def _meta_float(db: sqlite3.Connection, key: str) -> float | None:
         return None
 
 
-def callers_overview(path: Path) -> CallersOverview:
+def calls_settings(db_path: Path) -> CallsSettings:
+    """
+    Seuil de x2 et rythme de sélection du bot des calls, lus dans SON config.toml (le dossier au-dessus de data/).
+    Illisible ou absent : les valeurs par défaut de son code. Sert à ne compter que les callers réellement relayés.
+    """
+    config = db_path.resolve().parent.parent / "config.toml"
+    try:
+        selection = tomllib.loads(config.read_text(encoding="utf-8-sig")).get("selection") or {}
+        min_x2 = float(selection.get("min_x2_pct", DEFAULT_MIN_X2_PCT))
+        hours = float(selection.get("refresh_hours", DEFAULT_REFRESH_HOURS))
+    except (OSError, ValueError, TypeError, tomllib.TOMLDecodeError):
+        return CallsSettings(DEFAULT_MIN_X2_PCT, DEFAULT_REFRESH_HOURS)
+    return CallsSettings(min_x2, hours if hours > 0 else DEFAULT_REFRESH_HOURS)
+
+
+def _relayed(rows, min_x2_pct: float):
+    """Sépare les callers retenus en deux : relayés (au moins le seuil) et sous le seuil actuel. Même règle que le bot des calls."""
+    relayed = [r for r in rows if r[3] is None or r[3] >= min_x2_pct]
+    return relayed, len(rows) - len(relayed)
+
+
+def callers_overview(path: Path, min_x2_pct: float = 0.0) -> CallersOverview:
+    """
+    min_x2_pct : le seuil du bot des calls. Le bot ne relaie QUE les callers retenus au-dessus de ce seuil, même si la base
+    garde encore « retenu » pour d'anciens callers (jugés avec un seuil plus bas) jusqu'à la prochaine sélection.
+    """
     def work(db):
         rows = db.execute(
             "SELECT name, rank, calls, x2_pct FROM callers WHERE good = 1 ORDER BY x2_pct DESC, calls DESC, rank"
         ).fetchall()
         judged = db.execute("SELECT COUNT(*) FROM callers").fetchone()[0]
+        relayed, below = _relayed(rows, min_x2_pct)
         return CallersOverview(
-            followed=[FollowedCaller(str(n), int(r or 0), c, p) for n, r, c, p in rows],
+            followed=[FollowedCaller(str(n), int(r or 0), c, p) for n, r, c, p in relayed],
+            below_threshold=below,
             judged=int(judged),
             selection_ts=_meta_float(db, "selection_ts"),
         )
@@ -132,15 +170,15 @@ def activity(path: Path, now: float) -> Activity:
     return _query(path, work)
 
 
-def health(path: Path) -> Health:
+def health(path: Path, min_x2_pct: float = 0.0) -> Health:
     def work(db):
         last = db.execute("SELECT MAX(created_ts) FROM calls WHERE status = ?", (SENT,)).fetchone()[0]
-        followed = db.execute("SELECT COUNT(*) FROM callers WHERE good = 1").fetchone()[0]
+        followed = len(_relayed(db.execute("SELECT 0, 0, 0, x2_pct FROM callers WHERE good = 1").fetchall(), min_x2_pct)[0])
         return Health(
             feed_ts=_meta_float(db, "feed_head"),
             last_relayed_ts=float(last) if last else None,
             selection_ts=_meta_float(db, "selection_ts"),
-            followed=int(followed),
+            followed=followed,
         )
 
     return _query(path, work)

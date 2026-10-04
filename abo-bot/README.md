@@ -51,7 +51,7 @@ Les administrateurs du channel ne paient pas et ne sont jamais sortis.
 | `/abonnes` | Qui est en essai, abonné, expiré, et le total encaissé |
 | `/offrir @pseudo 30` | Ajoute 30 jours à quelqu'un (ou son identifiant, qu'il obtient avec `/id`) |
 | `/retirer @pseudo` | Coupe l'accès de quelqu'un et le sort |
-| `/callers` | Combien de callers sont suivis par le bot des calls, et les 15 meilleurs (x2 et nombre de calls) |
+| `/callers` | Combien de callers sont **réellement relayés** par le bot des calls (au moins le seuil `min_x2_pct` de son `config.toml`), les 15 meilleurs, et ceux qui attendent d'être retirés |
 | `/stats` | Calls relayés (24 h, 7 jours), taux de x2 observé sur les calls de plus de 3 jours, abonnés et SOL encaissés |
 | `/etat` | Le bot des calls est-il en marche ? (dernier call vu, dernier call relayé, dernière sélection) |
 | `/aide` | Rappelle cette liste |
