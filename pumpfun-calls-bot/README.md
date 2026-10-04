@@ -196,9 +196,11 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 
 ## Comment il se comporte
 
-- **Au premier lancement**, la liste se construit : compter 35 minutes pour juger les
-  100 callers (un tour sur deux sert au relevé des calls, qui est donc un peu plus lent pendant ce temps). Les calls d'un caller sont relayés dès qu'il est retenu. Les calls déjà
-  publiés avant le lancement ne sont pas envoyés.
+- **Au premier lancement**, la liste se construit : compter environ 25 minutes pour juger les
+  100 callers (rien n'est encore à relayer, un tour sur deux sert aux statistiques). Les calls d'un
+  caller sont relayés dès qu'il est retenu. Ensuite, à chaque cycle de 6 heures, le jugement prend
+  environ 40 minutes, mais le flux des calls passe avant (deux relevés pour une requête de
+  statistiques). Les calls déjà publiés avant le lancement ne sont pas envoyés.
 - **Jamais deux fois le même call ni la même alerte**, même après un redémarrage (mémoire
   dans `data/callers.db`).
 - **Si Telegram refuse ou ne répond pas**, le call est retenté au relevé suivant.
@@ -239,13 +241,12 @@ affiché de cette façon est considéré comme traité et ne sera pas envoyé en
 
 ## Limites à connaître
 
-- **Délai.** Un call est relayé au plus 15 secondes après sa publication, plus une à deux
-  secondes pour la fiche du token. Lors de l'essai, avec un relevé toutes les 20 secondes,
-  les calls sont partis 15 à 19 secondes après leur publication. Pendant une sélection
-  (25 minutes toutes les 6 heures), ce délai passe à 30 secondes : les relevés alternent
-  alors avec la lecture des statistiques. Quand beaucoup de calls sont publiés d'un coup
-  sur le site, le relevé prend plusieurs requêtes et le délai s'allonge (plus d'une
-  minute lors de l'essai).
+- **Délai.** Avec un relevé toutes les 7,5 s, un call est relayé en moyenne **5 secondes** après sa
+  publication (mesuré : 4,5 s de médiane jusqu'à sa détection, puis la fiche du token, plafonnée
+  à 2 s, et l'envoi Telegram), au plus 9 secondes environ en régime normal. Pendant le jugement
+  de la liste des callers (toutes les 6 heures), les relevés passent à environ 11 s : le délai
+  moyen monte alors à 7 secondes. Quand beaucoup de calls sont publiés d'un coup sur le site,
+  le relevé prend plusieurs requêtes et le délai s'allonge.
 - **Horloge du PC.** L'âge d'un call (« posté il y a 12 s ») est compté à l'heure de
   pump.fun, lue à chaque relevé, et non à celle du PC : le 3 octobre 2026, l'horloge de
   ce PC avait 12 secondes de retard, ce qui faisait paraître chaque call 12 secondes plus

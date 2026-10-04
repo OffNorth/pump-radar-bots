@@ -112,10 +112,11 @@ retenu. On veut des callers qui marchent de façon régulière, avec au moins 60
    mentionne aussi le critère des 30 jours.
 
 ### Ce qu'il faut savoir
-- **Le relevé des calls est un peu plus lent pendant le jugement de la liste.** Un tour sur deux des requêtes à pump.fun
-  sert aux statistiques des callers. Avec 100 callers, ça dure environ **35 minutes** (au lieu de 17 pour 50), au lancement
-  puis à chaque cycle de 6 h : pendant ce temps un call est relevé toutes les ~20 s au lieu de ~10 s. Le nombre de requêtes
-  par minute n'augmente pas, donc pas de risque de blocage supplémentaire. Si ce délai gêne : remettre `top = 50`.
+- **Le relevé des calls est un peu plus lent pendant le jugement de la liste.** Les requêtes à pump.fun sont partagées entre
+  le flux des calls et les statistiques des callers. Avec 100 callers, le jugement dure **25 à 40 minutes** (au lieu de 12 à
+  20 pour 50), au lancement puis à chaque cycle de 6 h. L'entrée « relais plus rapide » (ci-dessus) fait passer le flux avant
+  pendant ce temps (relevé toutes les ~11 s). Le nombre de requêtes par minute n'augmente pas, donc pas de risque de blocage
+  supplémentaire. Si ce délai gêne : remettre `top = 50`.
 - **Il y aura probablement moins de callers retenus** (critère plus strict) mais plus sûrs. Je n'ai pas mesuré combien :
   la liste réelle s'obtient avec `callers.bat` après le premier cycle.
 - **Pas fait volontairement :** « x2 mesuré depuis le prix du call » reste tel quel (voulu : on relaie des calls de personnes
