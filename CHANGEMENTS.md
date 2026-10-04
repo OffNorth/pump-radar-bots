@@ -22,6 +22,49 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : `pumpfun-calls-bot` : les changements de la liste des callers ne vont plus qu'aux administrateurs
+
+- **Branche :** directement sur `main`, à la demande du propriétaire du dépôt.
+- **Auteur :** zig, avec Claude.
+- **État :** dans `main`, actif (le bot de zig tourne avec).
+
+### Pourquoi
+Les messages « ➕ ajouté » / « ➖ retiré » et le bilan de la sélection partaient dans le channel. Ils intéressent ceux qui gèrent le channel,
+pas les abonnés, et une sélection qui retire dix callers d'un coup noyait les calls.
+
+### Ce qui change
+`[selection] announce` n'est plus `true` / `false` mais un mode :
+
+| Valeur | Qui reçoit les entrées et sorties de la liste |
+|---|---|
+| `"admins"` (nouveau défaut) | Les administrateurs du channel, chacun **en message privé** du bot. Rien dans le channel. |
+| `"channel"` | Tout le channel (le comportement d'avant). `true` est lu comme `"channel"`. |
+| `"off"` | Personne. `false` est lu comme `"off"`. |
+
+Le bot des calls relit la liste des administrateurs du channel au plus toutes les 10 minutes (`getChatAdministrators`) et écrit à chacun, sauf aux bots.
+Les calls et les alertes de paliers (x2, x5…) partent toujours dans le channel : seul ce qui concerne la liste des callers change.
+
+### Ce qu'il faut savoir
+- **Un administrateur doit avoir ouvert le bot une fois en privé** (`/start`), sinon Telegram interdit au bot de lui écrire : il est sauté, sans erreur.
+  Si aucun administrateur n'est joignable, la console le dit (« Annonce non remise »).
+- **C'est le bot des calls qui envoie ces messages privés**, pas `abo-bot`. Il ne lit toujours aucun message (pas de `getUpdates`) : les deux bots
+  ne se gênent pas.
+- Un nouvel administrateur reçoit les annonces au plus tard 10 minutes après sa nomination.
+
+### Comment l'annuler
+`announce = "channel"` dans `pumpfun-calls-bot/config.toml`, section `[selection]`, puis relancer le bot.
+
+### Fichiers modifiés
+`callsbot/config.py` (`_announce`), `callsbot/telegram.py` (`admins`, `send_admins`), `callsbot/bot.py` (`announce`), `config.toml`, `README.md`,
+tests (`test_bot.py`, `test_config.py`), `CLAUDE.md`.
+
+### Vérifié, et pas vérifié
+- Vérifié : 136 tests verts pour ce bot ; sur le vrai channel, les deux administrateurs (zig et Valentin) sont joignables en privé par le bot
+  (contrôle fait sans envoyer de message).
+- **Pas vérifié :** une vraie annonce reçue en privé (elle arrivera au prochain changement de la liste).
+
+---
+
 ## 2026-10-04 : `abo-bot` : `/callers` ne compte plus que les callers vraiment relayés (correction)
 
 - **Branche :** `valentin/callers-seuil` — https://github.com/OffNorth/pump-radar-bots/pull/new/valentin/callers-seuil

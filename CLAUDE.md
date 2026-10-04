@@ -93,7 +93,8 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
 3. Verdict (`judge`) : retenu si, sur la période jugée (7 jours), **au moins `min_calls` calls (5)** et **au moins `min_x2_pct` % à x2 (60)**,
    jugé sur le pourcentage **arrondi** (49,6 compte pour 50) ; **et**, si `check_month`, sur 30 jours **au moins 10 calls et 50 % à x2**
    (régularité : écarte les callers bons une seule semaine, souvent par chance). Statistiques absentes (panne de l'API) : on ne retire personne.
-4. Les ajouts et retraits sont **annoncés dans le channel** (➕ / ➖). Un résumé est envoyé la première fois seulement.
+4. Les ajouts et retraits sont **annoncés aux administrateurs du channel, en message privé** (➕ / ➖), plus dans le channel (`[selection] announce` :
+   `"admins"` par défaut, `"channel"`, `"off"`). Un résumé est envoyé la première fois seulement. Un administrateur qui n'a jamais fait `/start` au bot ne reçoit rien.
 5. **La liste se met à jour toute seule**, sans intervention. Un caller retiré revient de lui-même s'il remplit de nouveau les critères.
 
 ### Priorité du flux

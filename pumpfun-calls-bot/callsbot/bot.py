@@ -105,10 +105,16 @@ class Bot:
 
     async def announce(self, text: str):
         """Message d'information sur la liste : s'il ne part pas, tant pis, le bot continue."""
-        if not self.cfg.selection.announce:
+        mode = self.cfg.selection.announce
+        if mode == "off":
             return
         try:
-            await self.sender.send(text)
+            if mode == "admins":
+                # La vie de la liste regarde ceux qui gèrent le channel, pas les abonnés
+                if not await self.sender.send_admins(text):
+                    self._warn("Annonce non remise : aucun administrateur du channel n'a ouvert le bot en privé (/start)")
+            else:
+                await self.sender.send(text)
         except SendError as e:
             self._warn(f"Annonce non envoyée : {e}")
 

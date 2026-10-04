@@ -79,7 +79,9 @@ class Selection:
     month_min_calls: int = 10
     month_min_x2_pct: float = 50.0
     refresh_hours: float = 6.0
-    announce: bool = True
+    # Qui est prévenu des entrées et sorties de la liste : "admins" (les administrateurs du channel,
+    # en privé), "channel" (tout le channel) ou "off" (personne)
+    announce: str = "admins"
 
     @property
     def window_label(self) -> str:
@@ -187,6 +189,19 @@ def _accounts(raw: dict) -> list[Account]:
     return accounts
 
 
+ANNOUNCE_MODES = ("admins", "channel", "off")
+
+
+def _announce(table: dict) -> str:
+    """[selection] announce. true et false, les valeurs d'avant, valent "channel" et "off"."""
+    value = table.get("announce", "admins")
+    if isinstance(value, bool):
+        return "channel" if value else "off"
+    if value not in ANNOUNCE_MODES:
+        raise ConfigError('[selection] announce doit valoir "admins", "channel" ou "off"')
+    return value
+
+
 def _selection(table: dict) -> Selection:
     window = table.get("window", "weekly")
     if window not in WINDOWS:
@@ -201,7 +216,7 @@ def _selection(table: dict) -> Selection:
         month_min_calls=int(_number(table, "month_min_calls", 10, 1, "selection")),
         month_min_x2_pct=_number(table, "month_min_x2_pct", 50.0, 0.0, "selection", 100.0),
         refresh_hours=_number(table, "refresh_hours", 6.0, 1.0, "selection"),
-        announce=_flag(table, "announce", True, "selection"),
+        announce=_announce(table),
     )
 
 

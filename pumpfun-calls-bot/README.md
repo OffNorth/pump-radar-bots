@@ -221,7 +221,7 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `month_min_calls` | Sur 30 jours : nombre minimal de calls (10) |
 | | `month_min_x2_pct` | Sur 30 jours : part minimale de calls montés à x2 (50) |
 | | `refresh_hours` | Délai entre deux sélections (6) |
-| | `announce` | Prévenir le channel des entrées et sorties de la liste |
+| | `announce` | Qui est prévenu des entrées et sorties de la liste : `"admins"` (les administrateurs du channel, en privé ; chacun doit avoir fait `/start` au bot), `"channel"` ou `"off"` |
 | | `enabled` | `false` : pas de sélection, seuls les comptes `[[accounts]]` sont suivis |
 | `[alerts]` | `multiples` | Les paliers annoncés (`[2, 5, 10, 20]`) |
 | | `track_hours` | Durée de suivi d'un call après sa publication (72) |

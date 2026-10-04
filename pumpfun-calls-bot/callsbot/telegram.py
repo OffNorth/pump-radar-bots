@@ -24,6 +24,8 @@ log = logging.getLogger("telegram")
 API = "https://api.telegram.org"
 CARDS_DIR = ROOT / "data" / "cards"
 MAX_RATE_LIMIT_WAIT_S = 60.0
+# La liste des administrateurs du channel est relue au plus toutes les 10 minutes
+ADMINS_REFRESH_S = 600.0
 
 
 class SendError(Exception):
@@ -52,6 +54,8 @@ class Telegram:
         self.token = token
         self.chat_id = chat_id
         self.link_preview = link_preview
+        self._admins: list[int] = []
+        self._admins_at = 0.0
 
     async def call(self, method: str, payload: dict | None = None, photo: bytes | None = None):
         url = f"{API}/bot{self.token}/{method}"
@@ -106,6 +110,36 @@ class Telegram:
         result = await self.call("sendMessage", payload)
         return (result or {}).get("message_id")
 
+    async def admins(self) -> list[int]:
+        """Identifiants des administrateurs humains du channel."""
+        if not self._admins or time.monotonic() - self._admins_at >= ADMINS_REFRESH_S:
+            members = await self.call("getChatAdministrators", {"chat_id": self.chat_id})
+            self._admins = [m["user"]["id"] for m in members or [] if not m["user"].get("is_bot")]
+            self._admins_at = time.monotonic()
+        return self._admins
+
+    async def send_admins(self, text: str) -> int:
+        """
+        Envoie le message en privé à chaque administrateur du channel, pas dans le channel.
+        Renvoie le nombre d'administrateurs joints : Telegram interdit à un bot d'écrire à quelqu'un
+        qui ne lui a jamais écrit, donc un administrateur qui n'a pas fait /start est sauté.
+        """
+        reached = 0
+        for admin_id in await self.admins():
+            payload = {
+                "chat_id": admin_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            }
+            try:
+                await self.call("sendMessage", payload)
+                reached += 1
+            except SendError as e:
+                if not e.permanent:
+                    raise  # panne de Telegram : l'annonce est signalée comme non envoyée
+        return reached
+
     async def send_photo(self, photo: bytes, caption: str, reply_to: int | None = None) -> int | None:
         """Publie une image (PNG) avec son texte en légende, 1024 caractères au plus."""
         payload = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}
@@ -138,6 +172,10 @@ class Console:
         plain = html.unescape(re.sub(r"<[^>]+>", "", text))
         print("\n" + "-" * 60 + "\n" + plain + "\n" + "-" * 60, flush=True)
         return None
+
+    async def send_admins(self, text: str) -> int:
+        await self.send("[aux administrateurs]\n" + text)
+        return 1
 
     async def send_photo(self, photo: bytes, caption: str, reply_to: int | None = None) -> None:
         """L'image est rangée dans data/cards, faute de pouvoir l'afficher dans la console."""

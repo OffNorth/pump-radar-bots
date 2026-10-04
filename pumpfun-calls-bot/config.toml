@@ -28,8 +28,12 @@ month_min_calls = 10
 month_min_x2_pct = 50
 # Délai entre deux sélections, en heures.
 refresh_hours = 6
-# true : le channel est prévenu quand un caller entre dans la liste ou en sort.
-announce = true
+# Qui est prévenu quand un caller entre dans la liste ou en sort :
+#   "admins"  : seulement les administrateurs du channel, en message privé du bot. Chacun doit avoir
+#               ouvert le bot une fois en privé (/start), sinon Telegram interdit au bot de lui écrire.
+#   "channel" : tout le channel (le comportement d'avant).
+#   "off"     : personne.
+announce = "admins"
 
 # Alertes quand un call relayé atteint ces multiples de son prix au call.
 [alerts]

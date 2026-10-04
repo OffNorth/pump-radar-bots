@@ -82,6 +82,8 @@ class FakeSender:
         self.error: SendError | None = None
         self.photos: list[bytes] = []
         self.photo_error: SendError | None = None
+        self.to_admins: list[str] = []
+        self.admins_reached = 1
 
     async def send(self, text, reply_to=None):
         if self.error:
@@ -89,6 +91,12 @@ class FakeSender:
         self.sent.append(text)
         self.replies.append(reply_to)
         return 100 + len(self.sent)
+
+    async def send_admins(self, text):
+        if self.error:
+            raise self.error
+        self.to_admins.append(text)
+        return self.admins_reached
 
     async def send_photo(self, photo, caption, reply_to=None):
         if self.photo_error:
@@ -113,7 +121,8 @@ class BotCase(unittest.IsolatedAsyncioTestCase):
         self.pump, self.sender, self.prices = FakePump(), FakeSender(), FakePrices()
         self.store = Store(":memory:")
         self.addCleanup(self.store.close)
-        self.cfg = Config(selection=Selection(), alerts=Alerts())
+        # Les tests de la liste lisent les annonces dans le channel (announce = "admins" a ses propres tests)
+        self.cfg = Config(selection=Selection(announce="channel"), alerts=Alerts())
         self.bot = self.make_bot()
 
     def make_bot(self, dry=False):
@@ -260,9 +269,31 @@ class SelectionTest(BotCase):
         self.assertTrue(self.bot.selection_due())
 
     async def test_announcements_can_be_turned_off(self):
-        self.cfg.selection.announce = False
+        self.cfg.selection.announce = "off"
+        await self.select()
+        self.assertEqual(self.sender.sent + self.sender.to_admins, [])
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_announcements_go_to_admins_only(self):
+        self.cfg.selection.announce = "admins"
+        await self.select()
+        self.assertEqual(self.sender.sent, [])  # rien dans le channel
+        self.assertEqual(len(self.sender.to_admins), 1)
+        self.assertIn("bonCaller", self.sender.to_admins[0])
+        # Un caller qui sort de la liste : annoncé aux administrateurs, toujours pas au channel
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=20, x2_pct=10.0, median_multiple=1.1, average_multiple=1.2)
+        self.now += 7 * 3600
         await self.select()
         self.assertEqual(self.sender.sent, [])
+        self.assertEqual(len(self.sender.to_admins), 2)
+        self.assertIn("bonCaller", self.sender.to_admins[-1])
+
+    async def test_no_reachable_admin_is_reported_not_fatal(self):
+        self.cfg.selection.announce = "admins"
+        self.sender.admins_reached = 0
+        with self.assertLogs("bot", level="WARNING") as logs:
+            await self.select()
+        self.assertIn("aucun administrateur", " ".join(logs.output))
         self.assertEqual(len(self.store.good_callers()), 1)
 
 

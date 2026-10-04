@@ -27,6 +27,13 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual([link.label for link in cfg.links[:2]], ["Terminal", "pump.fun"])
         self.assertEqual(cfg.links[0].url, "https://trade.padre.gg/trade/solana/{mint}")
 
+    def test_announce_modes(self):
+        self.assertEqual(parse_config({}, {}).selection.announce, "admins")
+        self.assertEqual(parse_config({"selection": {"announce": "channel"}}, {}).selection.announce, "channel")
+        # Les valeurs d'avant restent lues : true = le channel, false = personne
+        self.assertEqual(parse_config({"selection": {"announce": True}}, {}).selection.announce, "channel")
+        self.assertEqual(parse_config({"selection": {"announce": False}}, {}).selection.announce, "off")
+
     def test_fast_interval_is_accepted(self):
         self.assertEqual(parse_config({"polling": {"interval_s": 7.5}}, {}).interval_s, 7.5)
         self.assertEqual(parse_config({"polling": {"interval_s": 10}}, {}).interval_s, 10.0)
