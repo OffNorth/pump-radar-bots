@@ -1,85 +1,201 @@
-# CLAUDE.md : guide pour Claude (et pour les humains) sur ce dépôt
+# CLAUDE.md : tout ce qu'il faut savoir sur ce dépôt (pour Claude et pour les humains)
 
-Ce fichier est lu automatiquement par Claude Code au démarrage d'une session dans ce dossier.
-Il est partagé : Valentin et son associé travaillent chacun avec leur propre Claude, et ce
-fichier est ce qui leur donne le même contexte. Mets-le à jour quand le projet change.
+Ce fichier est lu automatiquement par Claude Code au démarrage d'une session dans ce dossier. Il est **partagé** :
+Valentin et son associé travaillent chacun avec leur propre Claude, et les conversations ne se synchronisent pas.
+Ce fichier, `CHANGEMENTS.md` et `GUIDE-FUSION.md` sont donc la mémoire commune. **Lis-les avant de modifier quoi que ce soit.**
+Mets ce fichier à jour quand le projet change.
 
-## Le projet
+> **Statut des valeurs décrites ici.** Les réglages par défaut cités (100 callers examinés, relevé toutes les 7,5 s, contrôle
+> des 30 jours, essai avec dépôt…) sont ceux obtenus **une fois les pull requests de `GUIDE-FUSION.md` fusionnées**. Tant
+> qu'elles ne le sont pas, le code de `main` fait foi : vérifie `config.toml` et `git log` avant d'affirmer quoi que ce soit.
 
-Deux bots Telegram « Pump Radar » qui tournent ensemble sur le même channel privé :
+## 1. Le projet en une minute
+
+Deux bots Telegram « Pump Radar » qui tournent ensemble sur le **même channel privé** :
 
 | Dossier | Rôle |
 |---|---|
-| `pumpfun-calls-bot/` | Sélectionne les bons callers de pump.fun (classement public, critère « x2 »), relaie leurs calls dans le channel, alerte à x2 / x5 / x10 / x20. Contient aussi l'extension Chrome « Calls Scanner » (`extension/`) qui lit J7Tracker. |
-| `abo-bot/` | Portier du channel payant : 7 jours d'essai, abonnement payé en SOL, exclusion automatique des non-payeurs. |
+| `pumpfun-calls-bot/` | Choisit les bons *callers* de pump.fun (classement public + statistiques de réussite), relaie leurs *calls* dans le channel quelques secondes après leur publication, et alerte quand un call atteint x2, x5, x10, x20. Contient aussi l'extension Chrome « Calls Scanner » (`extension/`) qui lit le fil de J7Tracker et relaie les messages de grandes personnalités. |
+| `abo-bot/` | Portier du channel payant : essai (gratuit ou avec dépôt), abonnement payé en SOL, exclusion automatique de ceux dont l'accès est terminé, rappels 48 h et 24 h avant. |
 
-Chaque dossier a son `README.md`, son `config.toml`, son `.env.example` et son `start.bat`.
-Les READMEs sont la référence fonctionnelle : les lire avant de modifier le comportement.
+**Public visé :** des gens qui veulent être prévenus vite d'un call de quelqu'un qui « marche », pour aller voir le graphique.
+**On ne promet pas de x2** : ce sont des calls de personnes qui ont de bons résultats, pas un conseil d'achat.
 
-## Règles à ne jamais enfreindre
+**Aucun de ces bots ne trade, n'achète, ne vend, ne détient de clé privée.** `pumpfun-calls-bot` lit des données publiques et
+écrit dans le channel. `abo-bot` lit la blockchain (RPC Solana) pour voir quels paiements arrivent sur un wallet
+d'abonnement. Si une demande implique une clé privée, une seed phrase ou un envoi de SOL, **ne le fais pas** et dis-le.
 
-- **Aucun secret dans Git.** `.env` (token Telegram, identifiant du channel), `data/` (bases SQLite,
-  journaux) et `venv/` sont ignorés. Ne jamais les committer, ni les afficher, ni les copier dans un
-  message, un commit ou une issue. Si un token a fuité, il faut le régénérer chez @BotFather.
-- **Le dépôt est privé** et ne contient que les deux bots (le `.gitignore` racine ignore tout le reste).
-  N'y ajoute pas d'autre projet.
-- **Ces bots ne tradent rien.** `pumpfun-calls-bot` ne fait que lire des données publiques et écrire
-  dans le channel : pas de wallet, pas d'achat. `abo-bot` ne fait que lire la blockchain pour valider
-  les paiements reçus sur un wallet d'abonnement. Aucune clé privée Solana n'a sa place dans ce code.
-- **Pas de rate limit cassé.** Les API publiques (pump.fun, DexScreener, Solana RPC) ont des limites ;
-  le code les respecte avec des délais. Ne pas réduire les délais de `config.toml` sans vérifier.
+## 2. Vocabulaire
 
-## Structure
+| Mot | Sens |
+|---|---|
+| **call** (callout) | Un message public sur pump.fun où quelqu'un dit « ce token va monter », avec le prix et la market cap au moment du call. |
+| **caller** | L'auteur d'un call. pump.fun publie un classement des callers les mieux récompensés (« callout rewards »). |
+| **mint** | L'adresse d'un token Solana (identifiant unique du token). |
+| **x2, x5…** | Le prix a atteint 2, 5… fois son prix au call. **« x2 » = le prix a TOUCHÉ x2 à un moment (plus haut atteint), pas qu'on pouvait encaisser x2.** |
+| **bonding curve** | Phase de vie d'un token pump.fun avant sa migration vers un vrai pool. |
+| **lamports** | Plus petite unité du SOL : 1 SOL = 1 000 000 000 lamports. Les montants sont comptés en lamports (entiers) dans le code pour éviter les erreurs d'arrondi. |
+| **RPC** | Serveur qui répond aux questions sur la blockchain (adresse dans `abo-bot/config.toml`). |
+| **BotFather** | Le bot Telegram qui crée les bots et donne leur token. |
 
+## 3. Règles à ne jamais enfreindre
+
+1. **Aucun secret dans Git.** `.env` (token Telegram, identifiant du channel), `data/` (bases SQLite, journaux) et `venv/` sont
+   ignorés. Ne jamais les committer, ni les afficher, ni les coller dans un message, un commit ou une issue. Si un token a fuité :
+   le régénérer chez @BotFather. Le token fait partie de l'URL appelée : il ne doit **jamais** apparaître dans un journal ni dans
+   un message d'erreur (le code décrit les erreurs par leur nature, jamais par l'URL).
+2. **Le dépôt est privé** et ne contient que les deux bots (le `.gitignore` racine ignore tout le reste, sauf une liste
+   blanche de fichiers). N'y ajoute pas d'autre projet. Un **nouveau fichier à la racine doit être ajouté à la liste blanche**
+   du `.gitignore`, sinon Git l'ignore en silence.
+3. **Pas de trading, pas de clé privée** (voir plus haut).
+4. **Ne jamais réduire l'intervalle des requêtes à pump.fun sous 7,5 s** (voir §6). Un blocage fait perdre des calls.
+5. **Ne jamais écrire de fausses informations dans les messages envoyés au channel** (chiffres inventés, promesses de gain).
+6. **Ne rien publier sur `main` directement** : branche + pull request (voir §9).
+7. **Ne modifie pas les clés `feed_head` et `clock_offset` de la table `meta` de `pumpfun-calls-bot/data/callers.db`** sans
+   prévenir : le code indique qu'un autre programme (« Memebot ») les lit pour dater les calls avec la même horloge.
+
+## 4. `pumpfun-calls-bot` : comment ça marche
+
+### Fichiers
 ```
-pumpfun-calls-bot/
-  run.py            point d'entrée (options : --test, --channels)
-  callsbot/         bot.py (boucle principale), pumpfun.py (API pump.fun), selection.py (critère x2),
-                    inbox.py (messages de l'extension), market.py / prices.py (prix), card.py (image),
-                    message.py (textes Telegram), store.py (SQLite), telegram.py, tokens.py, config.py
-  extension/        extension Chrome (scanner.js, content.js, background.js, popup)
-  tests/            tests unittest + extension/tests/scanner.test.js
-abo-bot/
-  run.py            point d'entrée (option : --check)
-  abobot/           bot.py (logique), solana.py (lecture des paiements), store.py (SQLite),
-                    telegram.py, config.py
-  tests/
+run.py              point d'entrée. Options : --test (envoie le call le plus récent), --callers (liste des bons callers),
+                    --channels (identifiants des channels vus par le bot), --card (aperçu de l'image), --console (affiche sans envoyer)
+callsbot/bot.py     le cœur : boucles pump_loop (flux + sélection) et milestone_loop (paliers), publication des calls
+callsbot/pumpfun.py client de l'API publique de pump.fun (flux des calls, classement, statistiques d'un caller)
+callsbot/selection.py  judge() : la règle qui dit si un caller est « bon »
+callsbot/store.py   mémoire SQLite (data/callers.db) : calls, callers, meta, signals, tweets
+callsbot/tokens.py  fiche du token (Jupiter puis DexScreener) : nom, mcap, liquidité, détenteurs
+callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, Jupiter en secours)
+callsbot/market.py + card.py  bougies GeckoTerminal et image envoyée aux gros paliers (Pillow)
+callsbot/inbox.py   petit serveur local (127.0.0.1:8790) qui reçoit ce que lit l'extension Chrome
+callsbot/message.py textes Telegram (HTML) ; telegram.py envoi ; config.py réglages ; log.py journal
+extension/          extension Chrome (scanner.js, content.js, background.js, popup) — port 8790 fixe, réglée sur la structure de J7 du 3 octobre 2026
+tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests/scanner.test.js
 ```
 
-## Commandes (Windows, Python 3.11+)
+### Le flux d'un call
+1. `pump_loop` appelle `step()` à chaque requête : le **flux** (`/home-feed/new`, tous les calls de pump.fun) ou, parfois, les **statistiques**
+   d'un caller. Toutes les requêtes à pump.fun passent par un seul point (`PumpFun._get`) qui impose un écart minimal (`interval_s`).
+2. `poll_feed` garde les calls plus récents que `feed_head`, ne retient que ceux dont l'auteur est dans la liste des bons callers
+   (ou dans `[[accounts]]`), jette ceux plus vieux que `max_age_min`, demande **en parallèle** la fiche de chaque token (plafonnée à
+   `lookup_timeout_s` : passé ce délai le call part sans fiche), puis envoie **dans l'ordre** des calls.
+3. Chaque call envoyé est noté (jamais deux fois, même après redémarrage) et suivi pendant `track_hours` : `milestone_loop` relève les
+   prix toutes les `check_s` s et envoie une alerte en réponse au message quand un palier est franchi (un palier sauté n'est pas rattrapé).
 
-- Lancer un bot : double-clic sur `start.bat` (crée `venv` au premier lancement).
-- Vérifier le réglage sans rien changer : `abo-bot/verifier.bat`, `pumpfun-calls-bot/tester.bat`.
-- Tests, depuis le dossier du bot concerné :
-  `venv\Scripts\python.exe -m unittest discover -s tests -t .`
-- Dépendances : `aiohttp` (les deux bots), `Pillow` (images de `pumpfun-calls-bot`).
+### Sélection des bons callers (`[selection]`, toutes les `refresh_hours` h)
+1. Lire le classement public (`/payouts/leaderboard`, 7 jours) : les `top` premiers (100 par défaut, 200 au plus). **Le classement est trié par
+   récompenses reçues, pas par fiabilité** : plus la liste est large, plus on trouve de callers réguliers peu médiatisés.
+2. Ceux qui ne sont plus au classement sont retirés. Les autres sont **rejugés un par un** sur `/users/{wallet}/callout-stats`. Cette
+   unique requête renvoie `daily`, `weekly`, `monthly`, `allTime` : semaine **et** mois viennent de la même requête (aucun coût en plus).
+3. Verdict (`judge`) : retenu si, sur la période jugée (7 jours), **au moins `min_calls` calls (5)** et **au moins `min_x2_pct` % à x2 (60)**,
+   jugé sur le pourcentage **arrondi** (49,6 compte pour 50) ; **et**, si `check_month`, sur 30 jours **au moins 10 calls et 50 % à x2**
+   (régularité : écarte les callers bons une seule semaine, souvent par chance). Statistiques absentes (panne de l'API) : on ne retire personne.
+4. Les ajouts et retraits sont **annoncés dans le channel** (➕ / ➖). Un résumé est envoyé la première fois seulement.
+5. **La liste se met à jour toute seule**, sans intervention. Un caller retiré revient de lui-même s'il remplit de nouveau les critères.
 
-## Conventions de code
+### Priorité du flux
+Pendant le jugement de la liste (25 à 40 min), le flux passe avant les statistiques : 2 relevés du flux pour 1 requête de statistiques
+(`FEED_PER_STATS`) quand il y a des callers à relayer, 1 pour 1 sinon (premier lancement). Si le flux a du retard (plusieurs pages), il passe seul.
 
-- Commenter le code : chaque constante, chaque champ de `config.toml` (rôle, unité, effet, limites).
-  Le but est que chacun puisse modifier les réglages à la main sans aide.
-- Les réglages passent par `config.toml`, pas par des valeurs codées en dur.
-- Toute modification de logique s'accompagne d'un test dans `tests/` ; lancer les tests avant de committer.
-- Textes de l'interface et du channel en français.
+### Extension Chrome « Calls Scanner » et `inbox.py`
+L'extension lit la page J7Tracker ouverte dans le navigateur de l'utilisateur (connecté par lui-même) et envoie au bot, sur `127.0.0.1:8790`,
+les messages des comptes de `[extension] authors`. Le serveur n'accepte que la boucle locale et l'extension : **ne jamais l'ouvrir à
+d'autres origines ni à une autre interface réseau**. L'extension ne clique sur rien et ne remplit rien. Elle est fragile : si J7 change sa page,
+elle ne voit plus rien (la fenêtre de l'extension permet d'envoyer un aperçu de la page pour la régler de nouveau).
 
-## Travailler à deux sans se marcher dessus
+## 5. `abo-bot` : comment ça marche
 
-1. `git pull` avant de commencer à travailler.
-2. Une branche par personne ou par sujet (`valentin/nom-du-sujet`, `associe/nom-du-sujet`),
-   fusion dans `main` par pull request relue par l'autre.
-3. `git add <fichiers précis>`, jamais `git add .` à l'aveugle (risque d'embarquer un secret).
-4. Message de commit court, en français, qui dit le « pourquoi ».
-5. `git push` en finissant, et note l'état dans la section « Journal » ci-dessous.
-6. **Chaque modification s'explique dans `CHANGEMENTS.md`**, dans le même commit : ce qui change, pourquoi, comment
-   l'activer et l'annuler, ce qu'il faut surveiller, ce qui a été vérifié ou non. Ce fichier est écrit pour l'autre personne,
-   qui n'a pas vu la modification : pas de jargon inutile, entrée la plus récente en haut. Claude doit le faire sans qu'on
-   le lui demande, et dire clairement dans l'entrée ce qui n'a pas été testé en conditions réelles.
-7. Les conversations Claude ne se synchronisent pas : ce qui doit être partagé (décisions, pièges
-   découverts, état d'avancement) s'écrit ici, dans le dépôt.
+### Fichiers
+```
+run.py                  point d'entrée. Options : --check (vérifie bot, groupe, droits, wallet sans rien changer). Trois tâches en parallèle :
+                        poll_updates (messages Telegram, getUpdates), sweep toutes les 60 s (rappels + exclusions), check_payments toutes les check_s s
+abobot/bot.py           toute la logique : accès, essai, commandes de paiement, crédit, commandes d'administration
+abobot/store.py         mémoire SQLite (data/abonnes.db) : members, orders, payments, meta
+abobot/solana.py        lecture des paiements reçus par le wallet via le RPC (aucune clé privée)
+abobot/telegram.py, config.py, log.py
+tests/                  unittest avec faux Telegram et faux RPC
+```
 
-## Journal des décisions et pièges (à compléter à chaque session)
+### Principes
+- **Un membre** a une date de fin d'accès (`until`). À l'échéance, le bot le sort du channel **sans le bannir** (il peut revenir en payant).
+- **Paiement par montant unique** : chaque commande reçoit le prix **plus un multiple de 0,0001 SOL** (`AMOUNT_STEP`), jamais déjà donné
+  récemment. C'est ce montant exact qui dit de quel membre vient le paiement. Un paiement d'un autre montant n'est attribué à personne :
+  le propriétaire est prévenu avec l'adresse de l'expéditeur et crédite à la main (`/offrir @pseudo 30`).
+- **Lecture des paiements** : on lit les transactions du wallet depuis un curseur (`cursor` dans `meta`) ; au tout premier lancement le curseur est
+  posé sur la dernière transaction, donc l'historique du wallet ne règle aucune commande. « L'expéditeur » d'un paiement = le premier compte de la
+  transaction (celui qui paie les frais).
+- **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé (`/abonnes`, `/offrir`, `/retirer`).
+- **Le propriétaire du groupe est prévenu en privé** à chaque paiement ; il doit avoir ouvert le bot une fois (`/start`).
+- Les paiements en **SOL uniquement** sont vus (pas les USDC).
+- `.env` : si `abo-bot/.env` est vide, le bot reprend `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` de `pumpfun-calls-bot/.env` (voir `SIBLING_ENV`
+  dans `abobot/config.py`). **Deux programmes ne peuvent pas lire les messages du même bot en même temps** : lancer `channels.bat` du bot des calls pendant
+  que `abo-bot` tourne provoque un conflit Telegram (le bot réessaie toutes les 15 s).
+- `acquire_lock` empêche de lancer deux fois le même bot (sinon : messages en double).
 
-- 2026-10-04 : `CLAUDE.md` créé. Critère de sélection des callers : au moins 5 calls sur 7 jours et
-  un pourcentage de calls à x2 au-dessus du seuil `min_x2_pct` de `pumpfun-calls-bot/config.toml`.
-  Piège connu : « x2 » veut dire que le prix a TOUCHÉ x2 après le call (plus haut atteint), pas un gain
-  encaissable, et un caller très suivi fait monter le prix par son call lui-même.
+### Essai avec dépôt (option, `[access] trial_deposit_sol`, 0 = désactivé par défaut)
+Anti-abus : l'essai gratuit se contourne avec un autre compte Telegram (numéro virtuel, deuxième SIM). Avec `trial_deposit_sol > 0` :
+1. `/start` ne donne plus l'essai ; le bot propose « Activer l'essai » et donne un **montant de dépôt unique**.
+2. À la réception (environ une minute), l'essai démarre et la personne reçoit son lien d'entrée.
+3. Le dépôt est **déduit du premier abonnement** (colonne `credit_lamports` des membres). On ne crédite que le dépôt demandé, pas le petit supplément du montant unique.
+4. **Un wallet = un essai** (`Store.sender_has_trial`). Un dépôt d'un wallet déjà utilisé n'active rien : le paiement est noté, la personne et le propriétaire sont prévenus (à rembourser ou `/offrir`).
+5. Les commandes ont une nature (`kind` : `plan` ou `essai`) ; les anciennes bases reçoivent les nouvelles colonnes automatiquement (`Store._migrate`).
+6. Le dépôt reste acquis si la personne ne s'abonne jamais. Les membres déjà présents sans essai sont sortis à l'activation. Le dépôt doit être inférieur au prix de la formule la moins chère (le bot refuse de démarrer sinon).
+Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (voir `CHANGEMENTS.md`).
+
+## 6. Limites techniques mesurées (à connaître avant de toucher à la vitesse)
+
+- **pump.fun tolère environ 10 requêtes par minute** (Cloudflare, erreur 429 avec `Retry-After: 600`, soit 10 minutes de calls perdus). Mesuré le 2 octobre
+  2026 : 15 s tient 30 min, 10 s tient 8 min, **5 s est bloqué en 80 s** (≈ 12 requêtes/min). Mesuré aussi sur un autre bot : 1 requête toutes les 6 s passe.
+  Réglage par défaut **7,5 s = 8 requêtes/min**, minimum accepté 7,5 s. Au premier blocage, le bot **repasse seul à 10 s** jusqu'au redémarrage (`SAFE_INTERVAL_S`).
+- **Délai de détection** mesuré (99 807 calls en 24 h, relevé à 7,5 s) : médiane **4,5 s** entre la publication d'un call et sa détection, 90 % sous 7,6 s.
+  Le flux n'est pas mis en cache (`cf-cache-status: DYNAMIC`) : seul le rythme de relevé compte. Les fiches Jupiter / DexScreener répondent en 30 à 150 ms.
+  Le délai d'envoi Telegram **n'a pas été mesuré**.
+- **Prix des paliers** : DexScreener se rafraîchit toutes les 30 s, donc relever plus vite (`check_s` < 30) ne sert à rien.
+- **GeckoTerminal** (images) bloque au-delà de ~6 requêtes en 10 s : les requêtes sont espacées (`PAUSE_S`).
+- **Horloge du PC** : l'âge d'un call est compté à l'heure de pump.fun (en-tête `Date` de chaque réponse), pas à celle du PC, qui peut être décalée.
+- Le flux ne contient que les calls dont l'auteur **détient le token** (un call sans position n'est pas vu). Solana uniquement.
+- L'API de pump.fun est **non documentée** : son format peut changer sans prévenir (le code dit « le format a peut-être changé » dans ses erreurs).
+
+## 7. Conventions de code
+
+- **Commenter le code en français** : chaque constante, chaque champ de `config.toml` (rôle, unité, effet, limites), chaque règle non évidente
+  (et le *pourquoi* : mesure, incident, décision). Le but est que chacun puisse modifier les réglages à la main sans aide.
+- **Réglages dans `config.toml`**, pas de valeurs codées en dur ; chaque réglage est validé dans `config.py` avec un message d'erreur clair.
+- **Montants en lamports (entiers)**, jamais en flottants, pour tout ce qui touche à l'argent.
+- **Un test par changement de logique**, dans `tests/` (faux Telegram / faux pump.fun / faux RPC, jamais de vrai réseau dans les tests).
+  Lancer **les deux** suites avant de committer :
+  `cd pumpfun-calls-bot` puis `py -m unittest discover -s tests -t .` ; idem dans `abo-bot`. (Dans un `venv` : `venv\Scripts\python.exe -m unittest discover -s tests -t .`)
+- Textes de l'interface et du channel en **français**. Les images de calls sont en anglais (style des visuels de calls).
+- Les `.bat` ne sont que des raccourcis : la logique est dans `run.py`.
+
+## 8. Manières de répondre à l'utilisateur
+
+- **Français simple, sans jargon inutile** : la personne n'est pas forcément développeuse. Explique ce que tu fais et pourquoi, avant de le faire.
+- **Dis ce qui n'a PAS été vérifié.** Les tests utilisent des faux : aucun test ne remplace un essai réel avec un vrai Telegram et de vrais paiements.
+- **Ne promets pas de gains** et n'écris pas de promesse de gain dans le code ou les messages du channel.
+- **Avant une action qui sort de la machine** (push, publication, envoi de message Telegram, commande sur la blockchain), demande l'accord.
+
+## 9. Travailler à deux sans se marcher dessus
+
+1. `git pull` avant de commencer. Une **branche par sujet** (`prenom/sujet`), **pull request** relue par l'autre, jamais de push direct sur `main`.
+2. `git add <fichiers précis>`, jamais `git add .` à l'aveugle (risque d'embarquer un secret).
+3. Message de commit court, en français, qui dit le **pourquoi**.
+4. **Chaque modification s'explique dans `CHANGEMENTS.md`**, dans le même commit : ce qui change, pourquoi, comment l'activer et l'annuler, ce qu'il faut
+   surveiller, ce qui a été vérifié ou non. Entrée la plus récente en haut. Claude le fait **sans qu'on le lui demande**.
+5. **Fusion de branches empilées : toujours « Create a merge commit »** (jamais « Squash and merge » ni « Rebase and merge »), sinon les branches suivantes
+   entrent en conflit. Le mode d'emploi complet est dans `GUIDE-FUSION.md`.
+6. Les conversations Claude ne se synchronisent pas : ce qui doit être partagé (décisions, pièges découverts, état d'avancement) s'écrit dans le dépôt.
+7. Un problème en cours de fusion (conflit) : lis `GUIDE-FUSION.md`, section « Si GitHub dit qu'il y a des conflits ». Ne perds jamais les réglages personnels
+   de l'autre (wallet, contact, liste de comptes…) en résolvant un conflit.
+
+## 10. Journal des décisions et pièges (court ; le détail est dans `CHANGEMENTS.md`)
+
+- **2026-10-02 / 03** : cadence de pump.fun mesurée (voir §6) ; extension J7 réglée sur la page du 3 octobre ; premier essai réel du bot des calls.
+- **2026-10-04** : `CLAUDE.md`, `CHANGEMENTS.md` et `GUIDE-FUSION.md` créés. Quatre pull requests proposées : contexte partagé, essai avec dépôt (`abo-bot`),
+  sélection des callers plus fiable (100 callers, seuil 60 %, régularité 30 jours), relais plus rapide (7,5 s, flux prioritaire, fiches parallèles). Raisons et
+  réglages d'annulation dans `CHANGEMENTS.md`.
+- **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
+  ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
+  toutes les 30 s).
+- **Idées non faites** : mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
+  qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.
