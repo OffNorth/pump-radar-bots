@@ -1,8 +1,10 @@
+import asyncio
 import unittest
+from unittest import mock
 
-from callsbot.bot import Bot
+from callsbot.bot import SAFE_INTERVAL_S, Bot
 from callsbot.config import Account, Alerts, Config, Selection
-from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun
+from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun, RateLimited
 from callsbot.store import SENT, SHOWN, TOO_OLD, Store
 from callsbot.telegram import SendError
 from callsbot.tokens import TokenInfo
@@ -378,7 +380,8 @@ class StepTest(BotCase):
     async def test_selection_alternates_with_the_feed(self):
         for _ in range(6):
             await self.bot.step()
-        self.assertEqual(self.pump.log, ["classement", "stats", "flux", "stats", "flux", "flux"])
+        # Premier tour : aucun caller à relayer, un sur un. Dès que bonCaller est retenu, le flux passe avant : 2 pour 1
+        self.assertEqual(self.pump.log, ["classement", "stats", "flux", "flux", "stats", "flux"])
         self.assertEqual(len(self.store.good_callers()), 1)
 
     async def test_busy_feed_goes_before_selection(self):
@@ -393,6 +396,99 @@ class StepTest(BotCase):
         await self.bot.step()  # les statistiques reprennent
         await self.bot.step()
         self.assertEqual(self.pump.log[-2:], ["stats", "flux"])
+
+
+class SlowTokens:
+    """Fiches de token lentes, pour mesurer l'attente et le parallélisme."""
+
+    def __init__(self, delay):
+        self.delay = delay
+        self.running = 0
+        self.max_running = 0
+
+    async def lookup(self, mint):
+        self.running += 1
+        self.max_running = max(self.max_running, self.running)
+        await asyncio.sleep(self.delay)
+        self.running -= 1
+        return TokenInfo(name="Token", symbol="TKN", mcap_usd=60_000.0, price_usd=0.0012)
+
+
+class SpeedTest(BotCase):
+    async def test_feed_goes_before_statistics_while_judging(self):
+        """Pendant le jugement de la liste, le flux passe avant : plus tôt on voit un call, plus tôt on est sur le graphique."""
+        self.pump.ranking = [GOOD] + [Caller(f"u{i}", f"c{i}", f"W{i}" + "1" * 40, i + 3, 1.0) for i in range(6)]
+        for caller in self.pump.ranking[1:]:
+            self.pump.stats[caller.wallet] = CallerStats(calls=20, x2_pct=10.0, median_multiple=1.1, average_multiple=1.1)
+        for _ in range(2):
+            await self.bot.step()  # classement, puis les statistiques de bonCaller (retenu)
+        self.pump.log.clear()
+        for _ in range(9):
+            await self.bot.step()
+        self.assertEqual(self.pump.log, ["flux", "flux", "stats"] * 3)
+
+    async def test_without_followed_caller_judging_goes_one_for_one(self):
+        """Rien à relayer tant que personne n'est retenu : la liste se bâtit vite, un tour sur deux."""
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=20, x2_pct=10.0, median_multiple=1.1, average_multiple=1.1)
+        for _ in range(6):
+            await self.bot.step()
+        self.assertEqual(self.pump.log, ["classement", "stats", "flux", "stats", "flux", "flux"])
+
+    async def test_rate_limit_falls_back_to_the_safe_interval(self):
+        self.pump.min_gap_s = 7.5
+        self.bot.slow_down()
+        self.assertEqual(self.pump.min_gap_s, SAFE_INTERVAL_S)
+        self.pump.min_gap_s = 15.0  # déjà plus lent que le repli : on n'accélère pas
+        self.bot.slow_down()
+        self.assertEqual(self.pump.min_gap_s, 15.0)
+
+    async def test_pump_loop_slows_down_after_a_block(self):
+        self.pump.min_gap_s = 7.5
+
+        async def blocked():
+            raise RateLimited(600)
+
+        self.pump.top_callers = lambda limit: blocked()
+
+        async def stop(seconds):
+            raise asyncio.CancelledError
+
+        with mock.patch("callsbot.bot.asyncio.sleep", stop):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.bot.pump_loop()
+        self.assertEqual(self.pump.min_gap_s, SAFE_INTERVAL_S)
+
+    async def test_slow_token_card_does_not_hold_the_call(self):
+        """Fiche trop lente : le call part quand même, sans attendre plus que lookup_timeout_s."""
+        await self.ready()
+        self.cfg.selection.enabled = True
+        self.cfg.lookup_timeout_s = 0.05
+        self.bot.tokens = SlowTokens(delay=5.0)
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        started = asyncio.get_running_loop().time()
+        await self.bot.poll_feed()
+        self.assertLess(asyncio.get_running_loop().time() - started, 1.0)
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertIn("Nouveau call de", self.sender.sent[0])
+        self.assertNotIn("Détenteurs", self.sender.sent[0])  # parti sans la fiche du token
+
+    async def test_token_cards_of_one_poll_are_fetched_together(self):
+        """Trois calls dans le même relevé : les fiches sont demandées ensemble, l'envoi garde l'ordre des calls."""
+        await self.ready()
+        self.bot.tokens = tokens = SlowTokens(delay=0.1)
+        self.pump.pages = [[
+            call("c3", 5, mint="MintC111pump"), call("c2", 10, mint="MintB111pump"), call("c1", 15, mint="MintA111pump"),
+            call("ancien", 3600),
+        ]]
+        started = asyncio.get_running_loop().time()
+        await self.bot.poll_feed()
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertEqual(tokens.max_running, 3)  # les trois fiches en même temps
+        self.assertLess(elapsed, 0.28)  # et pas 3 x 0,1 s l'une après l'autre
+        self.assertEqual(len(self.sender.sent), 3)
+        self.assertIn("<code>MintA111pump</code>", self.sender.sent[0])  # le plus ancien call part en premier
+        self.assertIn("<code>MintB111pump</code>", self.sender.sent[1])
+        self.assertIn("<code>MintC111pump</code>", self.sender.sent[2])
 
 
 class MilestoneTest(BotCase):

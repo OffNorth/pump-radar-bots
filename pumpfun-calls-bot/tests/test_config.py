@@ -20,11 +20,16 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(cfg.alerts.multiples, [2.0, 5.0, 10.0, 20.0])
         self.assertEqual(cfg.alerts.image_from, 5.0)
-        self.assertEqual(cfg.interval_s, 15.0)
+        self.assertEqual(cfg.interval_s, 7.5)
+        self.assertEqual(cfg.lookup_timeout_s, 2.0)
         self.assertEqual(cfg.accounts, [])
         self.assertFalse(cfg.telegram_ready)
         self.assertEqual([link.label for link in cfg.links[:2]], ["Terminal", "pump.fun"])
         self.assertEqual(cfg.links[0].url, "https://trade.padre.gg/trade/solana/{mint}")
+
+    def test_fast_interval_is_accepted(self):
+        self.assertEqual(parse_config({"polling": {"interval_s": 7.5}}, {}).interval_s, 7.5)
+        self.assertEqual(parse_config({"polling": {"interval_s": 10}}, {}).interval_s, 10.0)
 
     def test_pinned_accounts(self):
         cfg = parse_config({"accounts": [{"name": "cupsey", "wallet": WALLET}, {"wallet": "7" * 44}]}, {})
@@ -41,6 +46,9 @@ class ConfigTest(unittest.TestCase):
             {"accounts": [{"wallet": "pas-une-adresse"}]},
             {"accounts": [{"wallet": WALLET}, {"wallet": WALLET}]},
             {"polling": {"interval_s": 5}},
+            {"polling": {"interval_s": 7}},  # sous le minimum de 7,5 s : pump.fun bloque
+            {"polling": {"lookup_timeout_s": 0.1}},
+            {"polling": {"lookup_timeout_s": 60}},
             {"polling": {"interval_s": "vite"}},
             {"selection": {"window": "yearly"}},
             {"selection": {"top": 500}},
