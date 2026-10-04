@@ -1,0 +1,91 @@
+# Sélection automatique des bons callers.
+# Le bot part du classement pump.fun des callers les mieux récompensés sur 7 jours, juge
+# chacun sur ses statistiques pump.fun, et ne relaie que les calls de ceux qui sont retenus.
+# Un caller est retiré dès qu'il ne remplit plus le critère, ou qu'il sort du classement.
+[selection]
+enabled = true
+# Combien de callers du classement sont examinés (200 au plus).
+top = 50
+# Période jugée : "daily" (24 heures), "weekly" (7 jours) ou "monthly" (30 jours).
+window = "weekly"
+# Nombre minimal de calls sur la période pour être jugé.
+min_calls = 5
+# Part minimale des calls montés à x2, en pour cent. En dessous, le caller est retiré.
+min_x2_pct = 60
+# Délai entre deux sélections, en heures.
+refresh_hours = 6
+# true : le channel est prévenu quand un caller entre dans la liste ou en sort.
+announce = true
+
+# Alertes quand un call relayé atteint ces multiples de son prix au call.
+[alerts]
+multiples = [2, 5, 10, 20]
+# Durée pendant laquelle un call est suivi après sa publication, en heures.
+track_hours = 72
+# Délai entre deux relevés de prix, en secondes (30 au minimum).
+check_s = 30
+# À partir de ce palier, l'alerte part avec une image du call : logo, market cap au call,
+# graphique depuis le call, gain. 0 : jamais d'image. Pour y mettre ta mascotte, dépose
+# un fichier assets/mascotte.png (fond transparent) : elle prend le coin en bas à droite.
+image_from = 5
+
+# Extension Chrome « Calls Scanner » (dossier extension) : elle lit la page J7Tracker ouverte
+# dans ton navigateur. Le bot relaie les messages des comptes de la liste ci-dessous, et
+# seulement ceux-là.
+[extension]
+enabled = true
+# Les grandes personnalités dont chaque message est relayé (noms de compte X, sans @).
+# Ajoute ou retire des comptes à volonté ; J7Tracker doit les suivre pour qu'ils apparaissent.
+authors = [
+    "elonmusk", "realDonaldTrump", "POTUS", "WhiteHouse", "JDVance", "VP", "DonaldJTrumpJr", "EricTrump",
+    "MELANIATRUMP", "FLOTUS", "cz_binance", "VitalikButerin", "saylor", "brian_armstrong", "justinsuntron",
+    "aeyakovenko", "sama", "JeffBezos", "BillGates", "tim_cook", "MrBeast", "kanyewest", "BarackObama",
+    "nayibbukele", "JMilei", "RobertKennedyJr",
+]
+# Relayer aussi leurs réponses à d'autres comptes (Elon Musk en écrit des dizaines par jour).
+replies = true
+# Relayer aussi ce qu'ils repartagent sans commentaire.
+retweets = false
+# Un message plus vieux que ça quand l'extension le voit n'est pas relayé, en minutes.
+max_age_min = 10
+# Nombre maximal de messages relayés par heure, pour ne pas inonder le channel.
+max_per_hour = 30
+
+# Autre usage, désactivé : relayer tout token dont l'adresse est citée dans un message du
+# fil, quel qu'en soit l'auteur. Les trois réglages suivants ne servent que dans ce cas.
+relay_tokens = false
+# Un même token n'est relayé qu'une fois pendant ce délai, en minutes.
+cooldown_min = 360
+# Ne relayer que les tokens d'au moins cette capitalisation, en dollars (0 : tous).
+min_mcap_usd = 0
+# Ne relayer que les messages d'auteurs ayant au moins ce nombre d'abonnés (0 : tous).
+min_followers = 1000
+
+[polling]
+# Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls, en
+# secondes. 15 a tenu 30 minutes sans blocage. 10 (le minimum accepté) a tenu un essai de
+# 8 minutes : plus rapide, mais un blocage de pump.fun coûte plusieurs minutes de calls.
+# Si « pump.fun limite les requêtes » apparaît dans la console, remets 15.
+interval_s = 10
+# Un call découvert plus tard que ça n'est pas envoyé, en minutes.
+max_age_min = 30
+# Ne relayer que les calls où le caller a mis au moins cette somme, en dollars (0 : tous).
+min_position_usd = 0
+
+[message]
+# true : Telegram affiche l'aperçu du premier lien du message (souvent un tweet cité dans le call).
+link_preview = false
+# Liens placés sous chaque call. {mint} est remplacé par l'adresse du token.
+links = [
+    { label = "Terminal", url = "https://trade.padre.gg/trade/solana/{mint}" },
+    { label = "pump.fun", url = "https://pump.fun/coin/{mint}" },
+    { label = "Axiom", url = "https://axiom.trade/t/{mint}?chain=sol" },
+    { label = "GMGN", url = "https://gmgn.ai/sol/token/{mint}" },
+    { label = "DexScreener", url = "https://dexscreener.com/solana/{mint}" },
+]
+
+# Comptes toujours suivis, quelle que soit leur réussite (facultatif). Retire les "#"
+# pour en ajouter un ; wallet est l'adresse du profil pump.fun.
+# [[accounts]]
+# name = "cupsey"
+# wallet = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"

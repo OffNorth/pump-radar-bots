@@ -1,0 +1,275 @@
+"""
+Réglages : config.toml pour ce qui se partage (sélection des callers, alertes, liens),
+.env pour ce qui ne se partage pas (token du bot Telegram, channel).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Adresse Solana : 32 octets en base58
+WALLET_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+# Écart minimal accepté entre deux requêtes à pump.fun. Mesuré le 2 octobre 2026 : à 15 s
+# (le réglage par défaut), aucun blocage en 30 minutes ; à 10 s, aucun blocage sur un essai
+# de 8 minutes ; à 5 s, blocage dès la 17e requête (80 secondes).
+MIN_INTERVAL_S = 10.0
+
+WINDOWS = {"daily": "24 heures", "weekly": "7 jours", "monthly": "30 jours"}
+MAX_TOP = 200  # taille maximale d'une page du classement
+
+# Les formats de Terminal (trade.padre.gg) et d'Axiom sont ceux qu'utilise J7Tracker lui-même
+DEFAULT_LINKS = [
+    ("Terminal", "https://trade.padre.gg/trade/solana/{mint}"),
+    ("pump.fun", "https://pump.fun/coin/{mint}"),
+    ("Axiom", "https://axiom.trade/t/{mint}?chain=sol"),
+    ("GMGN", "https://gmgn.ai/sol/token/{mint}"),
+    ("DexScreener", "https://dexscreener.com/solana/{mint}"),
+]
+
+# Grandes personnalités dont les messages sont relayés par défaut quand l'extension Chrome
+# les voit passer sur J7Tracker (noms de compte X, sans @)
+DEFAULT_AUTHORS = [
+    "elonmusk", "realDonaldTrump", "POTUS", "WhiteHouse", "JDVance", "VP", "DonaldJTrumpJr", "EricTrump",
+    "MELANIATRUMP", "FLOTUS", "cz_binance", "VitalikButerin", "saylor", "brian_armstrong", "justinsuntron",
+    "aeyakovenko", "sama", "JeffBezos", "BillGates", "tim_cook", "MrBeast", "kanyewest", "BarackObama",
+    "nayibbukele", "JMilei", "RobertKennedyJr",
+]
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Account:
+    name: str
+    wallet: str
+
+
+@dataclass(frozen=True)
+class Link:
+    label: str
+    url: str
+
+
+@dataclass
+class Selection:
+    """Qui est un « bon caller » : pris dans le classement pump.fun, gardé tant que ses calls font x2."""
+
+    enabled: bool = True
+    top: int = 50
+    window: str = "weekly"
+    min_calls: int = 5
+    min_x2_pct: float = 50.0
+    refresh_hours: float = 6.0
+    announce: bool = True
+
+    @property
+    def window_label(self) -> str:
+        return WINDOWS[self.window]
+
+
+@dataclass
+class Alerts:
+    """Alertes envoyées quand le prix d'un call relayé atteint un multiple de son prix au call."""
+
+    multiples: list[float] = field(default_factory=lambda: [2.0, 5.0, 10.0, 20.0])
+    track_hours: float = 72.0
+    check_s: float = 30.0
+    # À partir de ce palier, l'alerte part avec l'image du call (0 : jamais d'image)
+    image_from: float = 5.0
+
+
+@dataclass
+class Extension:
+    """Ce que l'extension Chrome lit sur une page ouverte dans le navigateur (J7Tracker)."""
+
+    enabled: bool = True
+    port: int = 8790
+    # Messages des comptes suivis : tout ce que ces comptes publient est relayé
+    authors: list[str] = field(default_factory=lambda: sorted(a.lower() for a in DEFAULT_AUTHORS))
+    replies: bool = True
+    retweets: bool = False
+    max_age_min: float = 10.0
+    max_per_hour: int = 30
+    # Adresses de tokens citées par n'importe quel compte : désactivé par défaut
+    relay_tokens: bool = False
+    cooldown_min: float = 360.0
+    min_mcap_usd: float = 0.0
+    min_followers: int = 1000
+
+
+@dataclass
+class Config:
+    accounts: list[Account] = field(default_factory=list)  # toujours suivis, quelle que soit leur réussite
+    selection: Selection = field(default_factory=Selection)
+    alerts: Alerts = field(default_factory=Alerts)
+    extension: Extension = field(default_factory=Extension)
+    interval_s: float = 15.0
+    max_age_min: float = 30.0
+    min_position_usd: float = 0.0
+    link_preview: bool = False
+    links: list[Link] = field(default_factory=lambda: [Link(*pair) for pair in DEFAULT_LINKS])
+    telegram_token: str = ""
+    telegram_chat_id: str = ""
+    db_path: Path = ROOT / "data" / "callers.db"
+    log_path: Path = ROOT / "data" / "bot.log"
+
+    @property
+    def telegram_ready(self) -> bool:
+        return bool(self.telegram_token and self.telegram_chat_id)
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """Lit un fichier .env (lignes CLÉ=valeur). Un fichier absent donne un dictionnaire vide."""
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def _number(table: dict, key: str, default: float, minimum: float, section: str, maximum: float | None = None) -> float:
+    value = table.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"[{section}] {key} doit être un nombre")
+    if value < minimum:
+        raise ConfigError(f"[{section}] {key} doit valoir au moins {minimum:g}")
+    if maximum is not None and value > maximum:
+        raise ConfigError(f"[{section}] {key} doit valoir au plus {maximum:g}")
+    return float(value)
+
+
+def _flag(table: dict, key: str, default: bool, section: str) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"[{section}] {key} doit valoir true ou false")
+    return value
+
+
+def _accounts(raw: dict) -> list[Account]:
+    accounts: list[Account] = []
+    for i, item in enumerate(raw.get("accounts") or [], start=1):
+        wallet = str(item.get("wallet") or "").strip()
+        if not WALLET_RE.match(wallet):
+            raise ConfigError(f"compte n°{i} : « {wallet} » n'est pas une adresse de wallet Solana")
+        if any(a.wallet == wallet for a in accounts):
+            raise ConfigError(f"compte n°{i} : le wallet {wallet} est déjà dans la liste")
+        name = str(item.get("name") or "").strip() or wallet[:4] + "…" + wallet[-4:]
+        accounts.append(Account(name=name, wallet=wallet))
+    return accounts
+
+
+def _selection(table: dict) -> Selection:
+    window = table.get("window", "weekly")
+    if window not in WINDOWS:
+        raise ConfigError(f"[selection] window doit valoir {', '.join(WINDOWS)}")
+    return Selection(
+        enabled=_flag(table, "enabled", True, "selection"),
+        top=int(_number(table, "top", 50, 1, "selection", MAX_TOP)),
+        window=window,
+        min_calls=int(_number(table, "min_calls", 5, 1, "selection")),
+        min_x2_pct=_number(table, "min_x2_pct", 50.0, 0.0, "selection", 100.0),
+        refresh_hours=_number(table, "refresh_hours", 6.0, 1.0, "selection"),
+        announce=_flag(table, "announce", True, "selection"),
+    )
+
+
+def _alerts(table: dict) -> Alerts:
+    multiples = table.get("multiples", [2, 5, 10, 20])
+    if not isinstance(multiples, list) or any(
+        isinstance(m, bool) or not isinstance(m, (int, float)) or m <= 1 for m in multiples
+    ):
+        raise ConfigError("[alerts] multiples doit être une liste de nombres supérieurs à 1, par exemple [2, 5, 10, 20]")
+    return Alerts(
+        multiples=sorted({float(m) for m in multiples}),
+        track_hours=_number(table, "track_hours", 72.0, 1.0, "alerts"),
+        check_s=_number(table, "check_s", 30.0, 30.0, "alerts"),
+        image_from=_number(table, "image_from", 5.0, 0.0, "alerts"),
+    )
+
+
+def _extension(table: dict) -> Extension:
+    authors = table.get("authors", DEFAULT_AUTHORS)
+    if not isinstance(authors, list) or any(not isinstance(a, str) or not a.strip().lstrip("@") for a in authors):
+        raise ConfigError('[extension] authors doit être une liste de comptes X, par exemple ["elonmusk", "@realDonaldTrump"]')
+    return Extension(
+        enabled=_flag(table, "enabled", True, "extension"),
+        # L'extension Chrome ne connaît que le port 8790 : le changer ici oblige à le changer chez elle
+        port=int(_number(table, "port", 8790, 1024, "extension", 65535)),
+        authors=sorted({a.strip().lstrip("@").lower() for a in authors}),
+        replies=_flag(table, "replies", True, "extension"),
+        retweets=_flag(table, "retweets", False, "extension"),
+        max_age_min=_number(table, "max_age_min", 10.0, 1.0, "extension"),
+        max_per_hour=int(_number(table, "max_per_hour", 30, 1, "extension")),
+        relay_tokens=_flag(table, "relay_tokens", False, "extension"),
+        cooldown_min=_number(table, "cooldown_min", 360.0, 0.0, "extension"),
+        min_mcap_usd=_number(table, "min_mcap_usd", 0.0, 0.0, "extension"),
+        min_followers=int(_number(table, "min_followers", 1000, 0, "extension")),
+    )
+
+
+def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
+    accounts = _accounts(raw)
+    selection = _selection(raw.get("selection") or {})
+    if not accounts and not selection.enabled:
+        raise ConfigError(
+            "personne à suivre : active [selection] ou ajoute un bloc [[accounts]] dans config.toml"
+        )
+
+    polling = raw.get("polling") or {}
+    message = raw.get("message") or {}
+
+    links = [Link(*pair) for pair in DEFAULT_LINKS]
+    if "links" in message:
+        links = []
+        for item in message["links"]:
+            label, url = str(item.get("label") or "").strip(), str(item.get("url") or "").strip()
+            if not label or not url.startswith(("https://", "http://", "tg://")):
+                raise ConfigError(f"[message] lien invalide : {item}")
+            links.append(Link(label, url))
+
+    return Config(
+        accounts=accounts,
+        selection=selection,
+        alerts=_alerts(raw.get("alerts") or {}),
+        extension=_extension(raw.get("extension") or {}),
+        interval_s=_number(polling, "interval_s", 15.0, MIN_INTERVAL_S, "polling"),
+        max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
+        min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
+        link_preview=_flag(message, "link_preview", False, "message"),
+        links=links,
+        telegram_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
+        telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),
+        db_path=root / "data" / "callers.db",
+        log_path=root / "data" / "bot.log",
+    )
+
+
+def load_config(path: str | os.PathLike | None = None) -> Config:
+    config_path = Path(path) if path else ROOT / "config.toml"
+    if not config_path.exists():
+        raise ConfigError(f"fichier introuvable : {config_path}")
+    try:
+        raw = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{config_path.name} illisible : {e}") from None
+    root = config_path.resolve().parent
+    # Les variables d'environnement passent devant le fichier .env
+    env = read_env_file(root / ".env")
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return parse_config(raw, env, root)

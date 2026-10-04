@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Calls Scanner",
+  "version": "1.0.0",
+  "description": "Lit la page J7Tracker ouverte dans ce navigateur et envoie au bot de calls, sur ce PC, les tokens qui y apparaissent.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1:8790/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://j7tracker.io/*", "https://*.j7tracker.io/*", "https://j7tracker.co/*", "https://*.j7tracker.co/*"],
+      "js": ["scanner.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": { "default_title": "Calls Scanner", "default_popup": "popup.html" }
+}

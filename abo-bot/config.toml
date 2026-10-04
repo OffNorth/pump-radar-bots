@@ -1,0 +1,38 @@
+[access]
+# Durée de l'essai gratuit, en jours. Une seule fois par compte Telegram. 0 : pas d'essai.
+trial_days = 7
+# true : un membre déjà dans le groupe avant l'arrivée du bot reçoit l'essai dès qu'il
+# écrit dans le groupe, puis doit payer comme les autres. false : le bot ne s'occupe que
+# de ceux qui entrent après son lancement. Les administrateurs ne sont jamais concernés.
+enroll_on_message = true
+# Qui contacter en cas de souci, affiché dans les messages du bot (facultatif).
+contact = "zig47"
+
+# Les formules proposées après l'essai. Ajoute ou retire des blocs à volonté.
+[[plans]]
+label = "1 mois"
+days = 30
+sol = 1.0
+
+# Pas de remise par défaut : baisse "sol" (2.7 par exemple) pour en faire une.
+[[plans]]
+label = "3 mois"
+days = 90
+sol = 3.0
+
+[payment]
+# Adresse Solana qui reçoit les paiements. OBLIGATOIRE. Prends un wallet réservé à ça,
+# pas ton wallet de trading : le bot lit chaque transaction qui le touche.
+wallet = "a97anXCjFUDd2P8jHZBhvrxgQcFmq7K46Gr2GB5bNdS"
+# Le RPC public suffit. Une adresse Helius ou QuickNode (gratuite) est plus fiable.
+rpc_url = "https://api.mainnet-beta.solana.com"
+# Durée pendant laquelle le montant d'une commande est réservé, en minutes.
+order_minutes = 120
+# Délai entre deux lectures du wallet, en secondes.
+check_s = 20
+
+[reminders]
+# Rappels avant la fin de l'accès, en heures.
+hours = [48, 24]
+# true : si la personne n'a jamais ouvert le bot en privé, le rappel passe par le groupe.
+in_group = true

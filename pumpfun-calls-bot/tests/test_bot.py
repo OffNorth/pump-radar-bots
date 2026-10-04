@@ -1,0 +1,445 @@
+import unittest
+
+from callsbot.bot import Bot
+from callsbot.config import Account, Alerts, Config, Selection
+from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun
+from callsbot.store import SENT, SHOWN, TOO_OLD, Store
+from callsbot.telegram import SendError
+from callsbot.tokens import TokenInfo
+
+NOW = 1_800_000_000.0
+GOOD = Caller("u-good", "bonCaller", "WalletGood1111111111111111111111111111111111", 1, 5000.0)
+BAD = Caller("u-bad", "mauvaisCaller", "WalletBad11111111111111111111111111111111111", 2, 4000.0)
+PINNED = Account("ami", "WalletPinned11111111111111111111111111111111")
+
+
+def call(callout_id: str, age_s: float, caller: Caller = GOOD, mint: str = "MintA111pump", price: float = 0.001) -> Callout:
+    return Callout(
+        id=callout_id, wallet=caller.wallet, mint=mint, created_ts=NOW - age_s, thesis="thèse",
+        mcap_usd=50_000.0, price_usd=price, media_url=None, user_id=caller.user_id, user_name=caller.name,
+        symbol="TKN", coin_name="Token",
+    )
+
+
+class FakePump:
+    def __init__(self):
+        self.pages: list[list[Callout]] = [[]]  # pages du flux, de la plus récente à la plus ancienne
+        self.ranking: list[Caller] = [GOOD, BAD]
+        self.stats: dict[str, CallerStats | None] = {
+            GOOD.wallet: CallerStats(calls=20, x2_pct=80.0, median_multiple=3.0, average_multiple=5.0),
+            BAD.wallet: CallerStats(calls=20, x2_pct=20.0, median_multiple=1.3, average_multiple=1.5),
+        }
+        self.stats_error: ApiError | None = None
+        self.feed_requests = 0
+        self.log: list[str] = []  # ordre des requêtes
+
+    async def feed_new(self, page_token="", min_position_usd=0.0):
+        self.feed_requests += 1
+        self.log.append("flux")
+        index = int(page_token or 0)
+        items = self.pages[index] if index < len(self.pages) else []
+        return list(items), str(index + 1) if index + 1 < len(self.pages) else ""
+
+    async def top_callers(self, limit):
+        self.log.append("classement")
+        return list(self.ranking)[:limit]
+
+    async def caller_stats(self, wallet, window):
+        self.log.append("stats")
+        if self.stats_error:
+            raise self.stats_error
+        return self.stats[wallet]
+
+
+class FakeTokens:
+    async def lookup(self, mint):
+        return TokenInfo(name="Token", symbol="TKN", mcap_usd=60_000.0, price_usd=0.0012)
+
+
+class FakePrices:
+    def __init__(self):
+        self.values: dict[str, float] = {}
+
+    async def usd(self, mints):
+        return {m: self.values[m] for m in mints if m in self.values}
+
+
+class FakeSender:
+    def __init__(self):
+        self.sent: list[str] = []
+        self.replies: list[int | None] = []
+        self.error: SendError | None = None
+        self.photos: list[bytes] = []
+        self.photo_error: SendError | None = None
+
+    async def send(self, text, reply_to=None):
+        if self.error:
+            raise self.error
+        self.sent.append(text)
+        self.replies.append(reply_to)
+        return 100 + len(self.sent)
+
+    async def send_photo(self, photo, caption, reply_to=None):
+        if self.photo_error:
+            raise self.photo_error
+        self.photos.append(photo)
+        return await self.send(caption, reply_to)
+
+
+class FakeCards:
+    def __init__(self, image: bytes | None = b"PNG"):
+        self.image = image
+        self.built: list[tuple[str, float]] = []
+
+    async def build(self, call, milestone, multiple, now):
+        self.built.append((call.mint, milestone))
+        return self.image
+
+
+class BotCase(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now = NOW
+        self.pump, self.sender, self.prices = FakePump(), FakeSender(), FakePrices()
+        self.store = Store(":memory:")
+        self.addCleanup(self.store.close)
+        self.cfg = Config(selection=Selection(), alerts=Alerts())
+        self.bot = self.make_bot()
+
+    def make_bot(self, dry=False):
+        return Bot(
+            self.cfg, self.pump, FakeTokens(), self.prices, self.sender, self.store, dry=dry, clock=lambda: self.now
+        )
+
+    async def select(self, bot=None):
+        """Une sélection complète : classement relu, chaque caller jugé."""
+        bot = bot or self.bot
+        await bot.start_selection()
+        while bot.queue:
+            await bot.evaluate_next()
+
+    async def ready(self):
+        """Liste établie et flux démarré : le bot est en régime normal."""
+        await self.select()
+        self.pump.pages = [[call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        self.sender.sent.clear()
+        self.sender.replies.clear()
+
+
+class SelectionTest(BotCase):
+    async def test_keeps_callers_whose_calls_double(self):
+        await self.select()
+        self.assertEqual([row.name for row in self.store.good_callers()], ["bonCaller"])
+        self.assertFalse(self.store.caller("u-bad").good)
+
+    async def test_first_selection_sends_one_summary(self):
+        await self.select()
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertIn("Bons callers : 1 retenus sur 2", self.sender.sent[0])
+        self.assertIn("bonCaller", self.sender.sent[0])
+        self.assertNotIn("mauvaisCaller", self.sender.sent[0])
+
+    async def test_caller_removed_when_calls_stop_doubling(self):
+        await self.select()
+        self.sender.sent.clear()
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=22, x2_pct=30.0, median_multiple=1.4, average_multiple=1.6)
+        await self.select()
+        self.assertEqual(self.store.good_callers(), [])
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertIn("retiré des bons callers", self.sender.sent[0])
+        self.assertIn("x2 sur 30 %", self.sender.sent[0])
+
+    async def test_caller_added_when_calls_start_doubling(self):
+        await self.select()
+        self.sender.sent.clear()
+        self.pump.stats[BAD.wallet] = CallerStats(calls=25, x2_pct=60.0, median_multiple=2.2, average_multiple=3.0)
+        await self.select()
+        self.assertEqual(len(self.store.good_callers()), 2)
+        self.assertIn("ajouté aux bons callers", self.sender.sent[0])
+
+    async def test_caller_removed_when_leaving_ranking(self):
+        await self.select()
+        self.sender.sent.clear()
+        self.pump.ranking = [BAD]
+        await self.select()
+        self.assertEqual(self.store.good_callers(), [])
+        self.assertIn("sorti du classement", self.sender.sent[0])
+
+    async def test_too_few_calls_not_selected(self):
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=3, x2_pct=100.0, median_multiple=4.0, average_multiple=4.0)
+        await self.select()
+        self.assertEqual(self.store.good_callers(), [])
+        self.assertIn("3 calls", self.store.caller("u-good").reason)
+
+    async def test_missing_stats_do_not_remove_a_good_caller(self):
+        await self.select()
+        self.pump.stats[GOOD.wallet] = None
+        await self.select()
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_failed_stats_request_is_retried(self):
+        await self.bot.start_selection()
+        self.pump.stats_error = ApiError("panne")
+        with self.assertRaises(ApiError):
+            await self.bot.evaluate_next()
+        self.assertEqual(len(self.bot.queue), 2)
+        self.pump.stats_error = None
+        while self.bot.queue:
+            await self.bot.evaluate_next()
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_empty_ranking_does_not_wipe_the_list(self):
+        await self.select()
+        self.pump.ranking = []
+        with self.assertRaises(ApiError):
+            await self.bot.start_selection()
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_selection_due_again_after_refresh_delay(self):
+        self.assertTrue(self.bot.selection_due())
+        await self.select()
+        self.assertFalse(self.bot.selection_due())
+        self.now += 7 * 3600
+        self.assertTrue(self.bot.selection_due())
+
+    async def test_announcements_can_be_turned_off(self):
+        self.cfg.selection.announce = False
+        await self.select()
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+
+class FeedTest(BotCase):
+    async def test_first_poll_sends_nothing(self):
+        await self.select()
+        self.sender.sent.clear()
+        self.pump.pages = [[call("a", 30), call("b", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(self.sender.sent, [])
+
+    async def test_good_caller_call_relayed_once(self):
+        await self.ready()
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 1)
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertIn("Nouveau call de", self.sender.sent[0])
+        self.assertIn("bonCaller", self.sender.sent[0])
+        self.assertIn("x2 sur 80 % de ses 20 calls", self.sender.sent[0])
+        self.assertEqual(self.store.count(SENT), 1)
+
+    async def test_other_callers_ignored(self):
+        await self.ready()
+        self.pump.pages = [[call("x", 10, BAD), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(self.sender.sent, [])
+
+    async def test_removed_caller_no_longer_relayed(self):
+        await self.ready()
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=22, x2_pct=10.0, median_multiple=1.1, average_multiple=1.2)
+        await self.select()
+        self.sender.sent.clear()
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+
+    async def test_pinned_account_always_relayed(self):
+        self.cfg.accounts = [PINNED]
+        self.bot = self.make_bot()
+        await self.ready()
+        pinned = Caller("u-pin", "ami", PINNED.wallet, 0, 0.0)
+        self.pump.pages = [[call("p", 10, pinned), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 1)
+        self.assertIn("ami", self.sender.sent[0])
+
+    async def test_not_resent_after_restart(self):
+        await self.ready()
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        again = self.make_bot()  # même base, nouveau lancement
+        self.assertEqual(await again.poll_feed(), 0)
+        self.assertEqual(len(self.sender.sent), 1)
+
+    async def test_failed_send_is_retried_in_order(self):
+        await self.ready()
+        self.pump.pages = [[call("second", 10, mint="MintB222pump"), call("premier", 60), call("ancien", 3600)]]
+        self.sender.error = SendError("Telegram injoignable")
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(self.store.count(SENT), 0)
+        self.sender.error = None
+        self.pump.pages = [[call("second", 10, mint="MintB222pump")]]
+        self.assertEqual(await self.bot.poll_feed(), 2)
+        self.assertIn("MintA111pump", self.sender.sent[0])
+        self.assertIn("MintB222pump", self.sender.sent[1])
+        self.assertEqual(await self.bot.poll_feed(), 0)
+
+    async def test_old_call_skipped(self):
+        await self.ready()
+        self.pump.pages = [[call("tardif", 45 * 60), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(self.store.count(TOO_OLD), 1)
+
+    async def test_busy_feed_read_over_several_pages(self):
+        await self.ready()
+        self.pump.feed_requests = 0
+        self.pump.pages = [
+            [call(f"bruit{i}", 5 + i, BAD) for i in range(3)],
+            [call("nouveau", 20), call("ancien", 3600)],
+        ]
+        self.assertEqual(await self.bot.poll_feed(), 1)
+        self.assertEqual(self.pump.feed_requests, 2)
+
+    async def test_console_mode_marks_shown(self):
+        bot = self.make_bot(dry=True)
+        await self.select(bot)
+        self.pump.pages = [[call("ancien", 3600)]]
+        await bot.poll_feed()
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        await bot.poll_feed()
+        self.assertEqual(self.store.count(SHOWN), 1)
+        self.assertEqual(self.store.count(SENT), 0)
+
+
+class ClockTest(BotCase):
+    async def test_ages_follow_the_site_clock_not_the_pc_clock(self):
+        """Horloge du PC en retard de 12 s : un call « vieux de 10 s » pour le PC en a 22 en réalité."""
+        await self.ready()
+        self.pump.clock_offset = 12.0
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        self.assertIn("Call posté il y a 22 s", self.sender.sent[0])
+        self.assertEqual(self.store.get("clock_offset"), "12.0")
+
+    def test_clock_offset_read_from_the_date_header(self):
+        pump = PumpFun(session=None, min_gap_s=15)
+        # Sat, 03 Oct 2026 10:05:00 GMT = 1791021900 ; le PC affiche 12,5 s de moins
+        pump.note_server_time("Sat, 03 Oct 2026 10:05:00 GMT", 1791021900 - 12.0)
+        self.assertAlmostEqual(pump.clock_offset, 12.5)
+        pump.note_server_time("pas une date", 0.0)   # en-tête illisible : l'écart connu est gardé
+        pump.note_server_time("", 0.0)
+        self.assertAlmostEqual(pump.clock_offset, 12.5)
+
+
+class StepTest(BotCase):
+    async def test_selection_alternates_with_the_feed(self):
+        for _ in range(6):
+            await self.bot.step()
+        self.assertEqual(self.pump.log, ["classement", "stats", "flux", "stats", "flux", "flux"])
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_busy_feed_goes_before_selection(self):
+        await self.bot.step()  # classement
+        await self.bot.step()  # stats du premier caller
+        self.store.set("feed_head", NOW - 100)
+        self.pump.pages = [[call(f"bruit{i}", 5 + i, BAD) for i in range(3)], [call("ancien", 3600)]]
+        self.pump.log.clear()
+        await self.bot.step()  # relevé chargé : deux pages
+        await self.bot.step()  # le flux repasse devant les statistiques, et il est redevenu calme
+        self.assertEqual(self.pump.log, ["flux", "flux", "flux"])
+        await self.bot.step()  # les statistiques reprennent
+        await self.bot.step()
+        self.assertEqual(self.pump.log[-2:], ["stats", "flux"])
+
+
+class MilestoneTest(BotCase):
+    async def relayed(self):
+        await self.ready()
+        self.pump.pages = [[call("nouveau", 10, price=0.001), call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        self.call_message_id = 100 + len(self.sender.sent)
+        self.sender.sent.clear()
+        self.sender.replies.clear()
+
+    async def test_no_alert_below_x2(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0019}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+
+    async def test_alert_at_x2_sent_once_as_reply(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0021}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertIn("×2 atteint", self.sender.sent[0])
+        self.assertIn("bonCaller", self.sender.sent[0])
+        self.assertEqual(self.sender.replies, [self.call_message_id])
+
+    async def test_each_milestone_alerts_in_turn(self):
+        await self.relayed()
+        for price, label in ((0.0025, "×2"), (0.0055, "×5"), (0.011, "×10"), (0.025, "×20")):
+            self.prices.values = {"MintA111pump": price}
+            self.assertEqual(await self.bot.check_milestones(), 1, label)
+            self.assertIn(f"{label} atteint", self.sender.sent[-1])
+        self.prices.values = {"MintA111pump": 0.09}
+        self.assertEqual(await self.bot.check_milestones(), 0)  # plus de palier au-dessus de x20
+
+    async def test_jump_gives_only_the_highest_milestone(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0063}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×5 atteint", self.sender.sent[0])
+        self.prices.values = {"MintA111pump": 0.0024}  # retombe : x2 n'est pas annoncé après coup
+        self.assertEqual(await self.bot.check_milestones(), 0)
+
+    async def test_failed_alert_is_retried(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0021}
+        self.sender.error = SendError("Telegram injoignable")
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.sender.error = None
+        self.assertEqual(await self.bot.check_milestones(), 1)
+
+    async def test_image_sent_from_x5(self):
+        self.bot.cards = FakeCards()
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0025}
+        await self.bot.check_milestones()
+        self.assertEqual((len(self.sender.sent), self.sender.photos, self.bot.cards.built), (1, [], []))  # x2 : texte
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual(self.bot.cards.built, [("MintA111pump", 5.0)])
+        self.assertEqual(len(self.sender.photos), 1)
+        self.assertIn("×5 atteint", self.sender.sent[-1])  # le texte de l'alerte sert de légende
+        self.assertEqual(self.sender.replies[-1], self.call_message_id)
+
+    async def test_no_image_when_disabled(self):
+        self.cfg.alerts.image_from = 0
+        self.bot.cards = FakeCards()
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual((self.sender.photos, self.bot.cards.built), ([], []))
+
+    async def test_alert_goes_as_text_when_image_fails(self):
+        self.bot.cards = FakeCards(image=None)  # image impossible à faire
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual(self.sender.photos, [])
+        self.assertIn("×5 atteint", self.sender.sent[-1])
+
+    async def test_alert_goes_as_text_when_photo_is_refused(self):
+        self.bot.cards = FakeCards()
+        await self.relayed()
+        self.sender.photo_error = SendError("Telegram a refusé le message", permanent=True)
+        self.prices.values = {"MintA111pump": 0.011}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual(self.sender.photos, [])
+        self.assertIn("×10 atteint", self.sender.sent[-1])
+        self.assertEqual(await self.bot.check_milestones(), 0)  # annoncé une seule fois
+
+    async def test_unknown_price_is_ignored(self):
+        await self.relayed()
+        self.prices.values = {}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+
+    async def test_tracking_stops_after_track_hours(self):
+        await self.relayed()
+        self.now += 73 * 3600
+        self.prices.values = {"MintA111pump": 0.0100}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

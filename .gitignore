@@ -1,0 +1,13 @@
+# Ce dépôt ne contient que les deux bots Telegram : tout le reste du dossier est ignoré.
+/*
+!/.gitignore
+!/README.md
+!/abo-bot/
+!/pumpfun-calls-bot/
+
+# Jamais dans le dépôt : secrets, données, environnements Python
+.env
+venv/
+data/
+__pycache__/
+*.pyc

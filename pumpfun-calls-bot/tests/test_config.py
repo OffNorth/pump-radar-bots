@@ -1,0 +1,105 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from callsbot.config import ConfigError, load_config, parse_config, read_env_file
+from callsbot.telegram import explain
+
+WALLET = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"
+
+
+class ConfigTest(unittest.TestCase):
+    def test_defaults(self):
+        cfg = parse_config({}, {})
+        self.assertTrue(cfg.selection.enabled)
+        self.assertEqual((cfg.selection.top, cfg.selection.window, cfg.selection.min_calls), (50, "weekly", 5))
+        self.assertEqual(cfg.selection.min_x2_pct, 50.0)
+        self.assertEqual(cfg.alerts.multiples, [2.0, 5.0, 10.0, 20.0])
+        self.assertEqual(cfg.alerts.image_from, 5.0)
+        self.assertEqual(cfg.interval_s, 15.0)
+        self.assertEqual(cfg.accounts, [])
+        self.assertFalse(cfg.telegram_ready)
+        self.assertEqual([link.label for link in cfg.links[:2]], ["Terminal", "pump.fun"])
+        self.assertEqual(cfg.links[0].url, "https://trade.padre.gg/trade/solana/{mint}")
+
+    def test_pinned_accounts(self):
+        cfg = parse_config({"accounts": [{"name": "cupsey", "wallet": WALLET}, {"wallet": "7" * 44}]}, {})
+        self.assertEqual(cfg.accounts[0].name, "cupsey")
+        self.assertEqual(cfg.accounts[1].name, "7777…7777")
+
+    def test_multiples_sorted_and_deduplicated(self):
+        cfg = parse_config({"alerts": {"multiples": [10, 2, 2, 3.5]}}, {})
+        self.assertEqual(cfg.alerts.multiples, [2.0, 3.5, 10.0])
+
+    def test_rejects_bad_values(self):
+        for raw in (
+            {"selection": {"enabled": False}},  # plus personne à suivre
+            {"accounts": [{"wallet": "pas-une-adresse"}]},
+            {"accounts": [{"wallet": WALLET}, {"wallet": WALLET}]},
+            {"polling": {"interval_s": 5}},
+            {"polling": {"interval_s": "vite"}},
+            {"selection": {"window": "yearly"}},
+            {"selection": {"top": 500}},
+            {"selection": {"min_x2_pct": 150}},
+            {"selection": {"announce": "oui"}},
+            {"alerts": {"multiples": [1, 2]}},
+            {"alerts": {"multiples": "x2"}},
+            {"alerts": {"check_s": 5}},
+            {"alerts": {"image_from": -1}},
+            {"alerts": {"image_from": "x5"}},
+            {"extension": {"authors": "elonmusk"}},
+            {"extension": {"replies": "oui"}},
+            {"extension": {"authors": ["@"]}},
+            {"extension": {"max_per_hour": 0}},
+            {"extension": {"port": 80}},
+            {"message": {"links": [{"label": "x", "url": "javascript:alert(1)"}]}},
+        ):
+            with self.assertRaises(ConfigError, msg=str(raw)):
+                parse_config(raw, {})
+
+    def test_extension_settings(self):
+        cfg = parse_config({}, {})
+        self.assertEqual((cfg.extension.enabled, cfg.extension.port, cfg.extension.relay_tokens), (True, 8790, False))
+        # Par défaut : les grandes personnalités, leurs réponses mais pas leurs repartages
+        self.assertIn("elonmusk", cfg.extension.authors)
+        self.assertIn("realdonaldtrump", cfg.extension.authors)
+        self.assertEqual((cfg.extension.replies, cfg.extension.retweets), (True, False))
+        cfg = parse_config({"extension": {"authors": ["@ElonMusk", "sama ", "elonmusk"], "retweets": True}}, {})
+        self.assertEqual(cfg.extension.authors, ["elonmusk", "sama"])
+        self.assertTrue(cfg.extension.retweets)
+
+    def test_selection_can_be_replaced_by_pinned_accounts(self):
+        cfg = parse_config({"selection": {"enabled": False}, "accounts": [{"wallet": WALLET}]}, {})
+        self.assertFalse(cfg.selection.enabled)
+
+    def test_telegram_from_env(self):
+        env = {"TELEGRAM_BOT_TOKEN": " 123:abc ", "TELEGRAM_CHAT_ID": "@mon_channel"}
+        cfg = parse_config({}, env)
+        self.assertTrue(cfg.telegram_ready)
+        self.assertEqual(cfg.telegram_token, "123:abc")
+
+    def test_env_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            path.write_text('# commentaire\nTELEGRAM_BOT_TOKEN="123:abc"\n\nTELEGRAM_CHAT_ID = -1001234\n', encoding="utf-8")
+            self.assertEqual(read_env_file(path), {"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_CHAT_ID": "-1001234"})
+            self.assertEqual(read_env_file(Path(tmp) / "absent"), {})
+
+    def test_shipped_config_is_valid(self):
+        cfg = load_config(Path(__file__).resolve().parent.parent / "config.toml")
+        self.assertTrue(cfg.selection.enabled)
+        self.assertEqual(cfg.alerts.multiples, [2.0, 5.0, 10.0, 20.0])
+        self.assertTrue(all("{mint}" in link.url for link in cfg.links))
+
+
+class TelegramErrorsTest(unittest.TestCase):
+    def test_explanations(self):
+        self.assertIn("TELEGRAM_BOT_TOKEN", explain(401, "Unauthorized"))
+        self.assertIn("TELEGRAM_CHAT_ID", explain(400, "Bad Request: chat not found"))
+        self.assertIn("administrateur", explain(403, "Forbidden: bot is not a member of the channel chat"))
+        self.assertIn("administrateur", explain(400, "Bad Request: need administrator rights in the channel chat"))
+        self.assertIn("can't parse entities", explain(400, "Bad Request: can't parse entities"))
+
+
+if __name__ == "__main__":
+    unittest.main()

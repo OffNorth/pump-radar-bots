@@ -1,0 +1,153 @@
+"""
+Envoi vers Telegram par l'API des bots.
+
+Le token fait partie de l'adresse appelée : il ne doit jamais apparaître dans un journal.
+Les erreurs sont donc décrites par leur nature, jamais par l'adresse ni l'exception brute.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+import re
+import time
+from pathlib import Path
+
+import aiohttp
+
+from .config import ROOT
+
+log = logging.getLogger("telegram")
+
+API = "https://api.telegram.org"
+CARDS_DIR = ROOT / "data" / "cards"
+MAX_RATE_LIMIT_WAIT_S = 60.0
+
+
+class SendError(Exception):
+    """Message non envoyé. permanent = réessayer ne servira à rien sans corriger un réglage."""
+
+    def __init__(self, message: str, permanent: bool = False):
+        super().__init__(message)
+        self.permanent = permanent
+
+
+def explain(status: int, description: str) -> str:
+    """Traduit une erreur de Telegram en quelque chose qu'on peut corriger."""
+    low = description.lower()
+    if status in (401, 404):
+        return "token refusé : vérifie TELEGRAM_BOT_TOKEN dans .env"
+    if "chat not found" in low:
+        return "channel introuvable : vérifie TELEGRAM_CHAT_ID dans .env (@nom_du_channel ou -100…)"
+    if status == 403 or "not enough rights" in low or "need administrator rights" in low:
+        return "le bot n'a pas le droit de publier : ajoute-le comme administrateur du channel"
+    return f"Telegram a refusé le message (HTTP {status} : {description})"
+
+
+class Telegram:
+    def __init__(self, session: aiohttp.ClientSession, token: str, chat_id: str, link_preview: bool = False):
+        self.session = session
+        self.token = token
+        self.chat_id = chat_id
+        self.link_preview = link_preview
+
+    async def call(self, method: str, payload: dict | None = None, photo: bytes | None = None):
+        url = f"{API}/bot{self.token}/{method}"
+        for attempt in range(3):
+            if photo is None:
+                body, timeout = {"json": payload or {}}, 15
+            else:
+                # Un fichier part en formulaire, refait à chaque essai : il ne sert qu'une fois
+                form = aiohttp.FormData()
+                for key, value in (payload or {}).items():
+                    form.add_field(key, value if isinstance(value, str) else json.dumps(value))
+                form.add_field("photo", photo, filename="call.png", content_type="image/png")
+                body, timeout = {"data": form}, 45
+            try:
+                async with self.session.post(url, timeout=aiohttp.ClientTimeout(total=timeout), **body) as resp:
+                    status = resp.status
+                    data = await resp.json(content_type=None)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                raise SendError(f"Telegram injoignable ({type(e).__name__})") from None
+            except ValueError:
+                raise SendError(f"réponse de Telegram illisible (HTTP {status})") from None
+
+            if status == 200 and isinstance(data, dict) and data.get("ok"):
+                return data.get("result")
+            description = str((data or {}).get("description") or "") if isinstance(data, dict) else ""
+            if status == 429:
+                wait = float(((data or {}).get("parameters") or {}).get("retry_after") or 5)
+                if attempt < 2 and wait <= MAX_RATE_LIMIT_WAIT_S:
+                    log.warning("Telegram demande d'attendre %.0f s", wait)
+                    await asyncio.sleep(wait + 0.5)
+                    continue
+                raise SendError(f"Telegram limite les envois (attendre {wait:.0f} s)")
+            if status >= 500:
+                raise SendError(f"Telegram en panne (HTTP {status})")
+            raise SendError(explain(status, description), permanent=True)
+        raise SendError("Telegram limite les envois")
+
+    async def send(self, text: str, reply_to: int | None = None) -> int | None:
+        """
+        Publie le message et renvoie son identifiant dans le channel.
+        reply_to : message auquel répondre (l'alerte d'un palier répond au call d'origine).
+        """
+        payload = {
+            "chat_id": self.chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": not self.link_preview},
+        }
+        if reply_to:
+            # Si le message d'origine a été supprimé, l'alerte part quand même
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        result = await self.call("sendMessage", payload)
+        return (result or {}).get("message_id")
+
+    async def send_photo(self, photo: bytes, caption: str, reply_to: int | None = None) -> int | None:
+        """Publie une image (PNG) avec son texte en légende, 1024 caractères au plus."""
+        payload = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        result = await self.call("sendPhoto", payload, photo=photo)
+        return (result or {}).get("message_id")
+
+    async def me(self) -> str:
+        """Nom d'utilisateur du bot : sert à vérifier le token."""
+        result = await self.call("getMe")
+        return str((result or {}).get("username") or "")
+
+    async def seen_chats(self) -> list[dict]:
+        """Channels et groupes où le bot a vu passer un message récemment."""
+        updates = await self.call("getUpdates", {"timeout": 0, "allowed_updates": ["message", "channel_post", "my_chat_member"]})
+        chats: dict[int, dict] = {}
+        for update in updates or []:
+            for key in ("channel_post", "message", "my_chat_member"):
+                chat = (update.get(key) or {}).get("chat")
+                if chat and chat.get("type") != "private":
+                    chats[chat["id"]] = chat
+        return list(chats.values())
+
+
+class Console:
+    """Remplace Telegram tant qu'il n'est pas configuré : les calls s'affichent dans la console."""
+
+    async def send(self, text: str, reply_to: int | None = None) -> None:
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+        print("\n" + "-" * 60 + "\n" + plain + "\n" + "-" * 60, flush=True)
+        return None
+
+    async def send_photo(self, photo: bytes, caption: str, reply_to: int | None = None) -> None:
+        """L'image est rangée dans data/cards, faute de pouvoir l'afficher dans la console."""
+        path = save_card(photo, time.strftime("%Y%m%d-%H%M%S"))
+        await self.send(f"{caption}\n\n[image : {path}]", reply_to)
+        return None
+
+
+def save_card(photo: bytes, name: str) -> Path:
+    CARDS_DIR.mkdir(parents=True, exist_ok=True)
+    path = CARDS_DIR / f"{name}.png"
+    path.write_bytes(photo)
+    return path

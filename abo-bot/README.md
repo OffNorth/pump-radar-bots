@@ -1,0 +1,54 @@
+# Portier du channel payant
+
+Le bot garde l'entrée d'un channel (ou groupe) Telegram privé :
+
+1. **Essai gratuit** de 7 jours, une seule fois par compte Telegram.
+2. **Abonnement en SOL** ensuite : le bot propose les formules, donne un montant à envoyer et valide le paiement tout seul.
+3. **Exclusion automatique** de ceux dont l'accès est terminé, avec rappels 48 h et 24 h avant.
+
+## Mise en route
+
+1. Ouvre `config.toml` et mets ton adresse Solana dans `[payment] wallet`. Prends un wallet réservé aux abonnements, pas ton wallet de trading.
+2. Double-clique `verifier.bat` : il contrôle le bot, le channel, les droits et le wallet sans rien changer.
+3. Double-clique `start.bat`. La fenêtre doit rester ouverte : bot arrêté, personne n'est sorti et aucun paiement n'est validé (tout est rattrapé au redémarrage).
+4. Ouvre ton bot en privé et envoie `/start` : c'est là qu'il te prévient à chaque paiement.
+
+Sans rien mettre dans `.env`, le bot reprend le token et le channel du bot des calls (`..\pumpfun-calls-bot\.env`). Les deux bots tournent en même temps sans se gêner ; seul `channels.bat` du bot des calls est à éviter pendant que celui-ci tourne.
+
+Le bot doit être administrateur du channel avec les droits « bannir des utilisateurs » et « inviter par lien ». Le channel doit être privé.
+
+## Ce que voit un membre
+
+- Il ouvre le bot et envoie `/start` : il reçoit un lien d'entrée personnel (une seule utilisation) et son essai démarre.
+- Avant la fin, le bot lui rappelle l'échéance avec les formules en boutons.
+- Il choisit une formule : le bot lui donne un montant précis, par exemple `1.0001` SOL, et ton adresse. Ce montant est unique : c'est lui qui dit de qui vient le paiement.
+- Environ une minute après l'envoi, le bot confirme et prolonge l'accès. Le temps acheté s'ajoute à ce qu'il reste.
+- Sans paiement à l'échéance, il est sorti du channel (pas banni : il revient dès qu'il paie).
+
+Le lien à partager pour vendre l'accès est donc celui du bot : `https://t.me/<nom_du_bot>`.
+
+Quelqu'un qui entre par un autre lien est traité pareil : essai s'il n'en a jamais eu, sortie immédiate si son accès est terminé.
+
+## Tes commandes (en privé avec le bot)
+
+Les administrateurs du channel ne paient pas et ne sont jamais sortis.
+
+| Commande | Effet |
+|---|---|
+| `/abonnes` | Qui est en essai, abonné, expiré, et le total encaissé |
+| `/offrir @pseudo 30` | Ajoute 30 jours à quelqu'un (ou son identifiant, qu'il obtient avec `/id`) |
+| `/retirer @pseudo` | Coupe l'accès de quelqu'un et le sort |
+
+## Limites à connaître
+
+- **Abonnés déjà présents** : Telegram ne donne pas à un bot la liste des abonnés d'un channel. Ceux qui étaient là avant le premier lancement restent invisibles pour le bot, donc jamais sortis. Retire-les à la main, ou pars d'un channel neuf. Dans un groupe, ils sont repérés dès qu'ils écrivent (`enroll_on_message`).
+- **Montant exact** : un paiement d'un autre montant (exchange qui retire ses frais, arrondi) n'est attribué à personne. Le bot te prévient avec l'adresse de l'expéditeur, et tu crédites à la main avec `/offrir`.
+- **SOL uniquement** : les USDC ou autres tokens envoyés au wallet ne sont pas vus.
+- **Essai par compte Telegram** : quelqu'un peut refaire un essai avec un autre compte.
+
+## Fichiers
+
+- `config.toml` : essai, formules, wallet, rappels.
+- `data/abonnes.db` : les membres, les commandes, les paiements. À sauvegarder.
+- `data/bot.log` : le journal.
+- Tests : `venv\Scripts\python.exe -m unittest discover -s tests -t .`

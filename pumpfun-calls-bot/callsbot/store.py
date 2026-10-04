@@ -1,0 +1,277 @@
+"""
+Mémoire du bot (SQLite) : la liste des callers et leur verdict, les calls relayés et les
+multiples qu'ils ont atteints. C'est elle qui évite d'envoyer deux fois le même call ou la
+même alerte, même après un redémarrage.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from .pumpfun import Callout, Caller, CallerStats
+from .selection import Verdict
+
+# Ce qu'il est advenu d'un call
+SENT = "envoye"
+SHOWN = "affiche"  # affiché dans la console, Telegram n'étant pas configuré
+TOO_OLD = "trop_vieux"  # découvert trop tard (bot arrêté entre-temps)
+
+# Changement de la liste des bons callers
+ADDED = "ajoute"
+REMOVED = "retire"
+
+LEFT_RANKING = "sorti du classement pump.fun"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS calls (
+    callout_id   TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    caller       TEXT NOT NULL,
+    wallet       TEXT NOT NULL,
+    mint         TEXT NOT NULL,
+    symbol       TEXT NOT NULL,
+    created_ts   REAL NOT NULL,
+    seen_ts      REAL NOT NULL,
+    status       TEXT NOT NULL,
+    message_id   INTEGER,
+    mcap_usd     REAL,
+    price_usd    REAL,
+    thesis       TEXT,
+    milestone    REAL NOT NULL DEFAULT 0,
+    max_multiple REAL,
+    checked_ts   REAL
+);
+CREATE INDEX IF NOT EXISTS calls_created ON calls (created_ts);
+CREATE TABLE IF NOT EXISTS callers (
+    user_id         TEXT PRIMARY KEY,
+    wallet          TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    rank            INTEGER NOT NULL,
+    paid_usd        REAL NOT NULL,
+    good            INTEGER NOT NULL,
+    reason          TEXT NOT NULL,
+    calls           INTEGER,
+    x2_pct          REAL,
+    median_multiple REAL,
+    checked_ts      REAL NOT NULL,
+    changed_ts      REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS signals (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    mint       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    ts         REAL NOT NULL,
+    status     TEXT NOT NULL,
+    message_id INTEGER,
+    symbol     TEXT,
+    context    TEXT,
+    author     TEXT
+);
+CREATE INDEX IF NOT EXISTS signals_mint ON signals (mint, ts);
+CREATE TABLE IF NOT EXISTS tweets (
+    tweet_id   TEXT PRIMARY KEY,
+    author     TEXT NOT NULL,
+    ts         REAL NOT NULL,
+    status     TEXT NOT NULL,
+    message_id INTEGER,
+    text       TEXT
+);
+CREATE INDEX IF NOT EXISTS tweets_ts ON tweets (ts);
+"""
+
+
+@dataclass(frozen=True)
+class CallerRow:
+    user_id: str
+    wallet: str
+    name: str
+    rank: int
+    good: bool
+    reason: str
+    calls: int | None
+    x2_pct: float | None
+    median_multiple: float | None
+
+
+@dataclass(frozen=True)
+class TrackedCall:
+    """Un call relayé dont le prix est encore suivi."""
+
+    callout_id: str
+    caller: str
+    mint: str
+    symbol: str
+    created_ts: float
+    message_id: int | None
+    mcap_usd: float | None
+    price_usd: float
+    milestone: float  # plus haut multiple déjà annoncé (0 : aucun)
+
+
+CALLER_COLUMNS = "user_id, wallet, name, rank, good, reason, calls, x2_pct, median_multiple"
+
+
+def _caller_row(row) -> CallerRow:
+    return CallerRow(row[0], row[1], row[2], row[3], bool(row[4]), row[5], row[6], row[7], row[8])
+
+
+class Store:
+    def __init__(self, path: Path | str):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(path))
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+
+    def close(self):
+        self.db.close()
+
+    # --- réglages internes -------------------------------------------------------------
+
+    def get(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set(self, key: str, value) -> None:
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, str(value)))
+        self.db.commit()
+
+    # --- calls -------------------------------------------------------------------------
+
+    def known(self, callout_ids: list[str]) -> set[str]:
+        if not callout_ids:
+            return set()
+        marks = ",".join("?" * len(callout_ids))
+        rows = self.db.execute(f"SELECT callout_id FROM calls WHERE callout_id IN ({marks})", callout_ids)
+        return {row[0] for row in rows}
+
+    def record(self, callout: Callout, caller: str, status: str, now: float, message_id: int | None = None):
+        self.db.execute(
+            "INSERT OR REPLACE INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts,"
+            " status, message_id, mcap_usd, price_usd, thesis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                callout.id, callout.user_id, caller, callout.wallet, callout.mint, callout.symbol,
+                callout.created_ts, now, status, message_id, callout.mcap_usd, callout.price_usd, callout.thesis,
+            ),
+        )
+        self.db.commit()
+
+    def tracked_calls(self, since_ts: float, top_multiple: float) -> list[TrackedCall]:
+        """Calls relayés depuis since_ts qui n'ont pas encore atteint le plus haut palier."""
+        rows = self.db.execute(
+            "SELECT callout_id, caller, mint, symbol, created_ts, message_id, mcap_usd, price_usd, milestone"
+            " FROM calls WHERE status IN (?, ?) AND created_ts >= ? AND milestone < ? AND price_usd > 0"
+            " ORDER BY created_ts",
+            (SENT, SHOWN, since_ts, top_multiple),
+        )
+        return [TrackedCall(*row) for row in rows]
+
+    def best_call(self) -> tuple[TrackedCall, float] | None:
+        """Le call relayé qui est monté le plus haut, avec ce multiple."""
+        row = self.db.execute(
+            "SELECT callout_id, caller, mint, symbol, created_ts, message_id, mcap_usd, price_usd, milestone,"
+            " max_multiple FROM calls WHERE status IN (?, ?) AND price_usd > 0 AND max_multiple > 0"
+            " ORDER BY max_multiple DESC LIMIT 1",
+            (SENT, SHOWN),
+        ).fetchone()
+        return (TrackedCall(*row[:9]), row[9]) if row else None
+
+    def save_progress(self, callout_id: str, multiple: float, now: float, milestone: float | None = None):
+        """Note le multiple relevé et, s'il vient d'être annoncé, le palier atteint."""
+        self.db.execute(
+            "UPDATE calls SET max_multiple = MAX(COALESCE(max_multiple, 0), ?), checked_ts = ?,"
+            " milestone = MAX(milestone, ?) WHERE callout_id = ?",
+            (multiple, now, milestone or 0.0, callout_id),
+        )
+        self.db.commit()
+
+    def count(self, status: str) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM calls WHERE status = ?", (status,)).fetchone()[0]
+
+    # --- tokens repérés par l'extension Chrome -------------------------------------------
+
+    def record_signal(
+        self, mint: str, source: str, now: float, status: str, message_id: int | None, symbol: str, context: str,
+        author: str = "",
+    ):
+        self.db.execute(
+            "INSERT INTO signals (mint, source, ts, status, message_id, symbol, context, author)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (mint, source, now, status, message_id, symbol, context, author),
+        )
+        self.db.commit()
+
+    def last_signal_ts(self, mint: str) -> float | None:
+        """Quand ce token a été relayé pour la dernière fois à la demande de l'extension."""
+        return self.db.execute("SELECT MAX(ts) FROM signals WHERE mint = ?", (mint,)).fetchone()[0]
+
+    def count_signals(self, since_ts: float) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM signals WHERE ts >= ?", (since_ts,)).fetchone()[0]
+
+    # --- messages des comptes suivis, lus par l'extension Chrome -------------------------
+
+    def tweet_seen(self, tweet_id: str) -> bool:
+        return self.db.execute("SELECT 1 FROM tweets WHERE tweet_id = ?", (tweet_id,)).fetchone() is not None
+
+    def record_tweet(self, tweet_id: str, author: str, now: float, status: str, message_id: int | None, text: str):
+        self.db.execute(
+            "INSERT OR REPLACE INTO tweets (tweet_id, author, ts, status, message_id, text) VALUES (?, ?, ?, ?, ?, ?)",
+            (tweet_id, author, now, status, message_id, text),
+        )
+        self.db.commit()
+
+    def count_tweets(self, since_ts: float) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM tweets WHERE ts >= ?", (since_ts,)).fetchone()[0]
+
+    # --- callers -----------------------------------------------------------------------
+
+    def caller(self, user_id: str) -> CallerRow | None:
+        row = self.db.execute(f"SELECT {CALLER_COLUMNS} FROM callers WHERE user_id = ?", (user_id,)).fetchone()
+        return _caller_row(row) if row else None
+
+    def good_callers(self) -> list[CallerRow]:
+        rows = self.db.execute(f"SELECT {CALLER_COLUMNS} FROM callers WHERE good = 1 ORDER BY rank")
+        return [_caller_row(row) for row in rows]
+
+    def save_verdict(self, caller: Caller, stats: CallerStats | None, verdict: Verdict, now: float) -> str | None:
+        """Enregistre le verdict d'un caller. Renvoie ADDED ou REMOVED si la liste des bons callers change."""
+        previous = self.caller(caller.user_id)
+        was_good = bool(previous and previous.good)
+        change = None
+        if verdict.good and not was_good:
+            change = ADDED
+        elif was_good and not verdict.good:
+            change = REMOVED
+        changed_ts = now if change or previous is None else None
+        self.db.execute(
+            "INSERT INTO callers (user_id, wallet, name, rank, paid_usd, good, reason, calls, x2_pct,"
+            " median_multiple, checked_ts, changed_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (user_id) DO UPDATE SET wallet = excluded.wallet, name = excluded.name,"
+            " rank = excluded.rank, paid_usd = excluded.paid_usd, good = excluded.good, reason = excluded.reason,"
+            " calls = excluded.calls, x2_pct = excluded.x2_pct, median_multiple = excluded.median_multiple,"
+            " checked_ts = excluded.checked_ts, changed_ts = COALESCE(?, callers.changed_ts)",
+            (
+                caller.user_id, caller.wallet, caller.name, caller.rank, caller.paid_usd, int(verdict.good),
+                verdict.reason, stats.calls if stats else None, stats.x2_pct if stats else None,
+                stats.median_multiple if stats else None, now, now, changed_ts,
+            ),
+        )
+        self.db.commit()
+        return change
+
+    def drop_missing(self, ranked_user_ids: set[str], now: float) -> list[CallerRow]:
+        """Retire de la liste les bons callers qui ne figurent plus au classement. Renvoie ceux retirés."""
+        dropped = [row for row in self.good_callers() if row.user_id not in ranked_user_ids]
+        for row in dropped:
+            self.db.execute(
+                "UPDATE callers SET good = 0, reason = ?, checked_ts = ?, changed_ts = ? WHERE user_id = ?",
+                (LEFT_RANKING, now, now, row.user_id),
+            )
+        self.db.commit()
+        return dropped

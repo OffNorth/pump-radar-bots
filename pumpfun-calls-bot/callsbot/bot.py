@@ -1,0 +1,335 @@
+"""
+Le bot : tenir la liste des bons callers, relayer leurs calls, annoncer les paliers atteints.
+
+Trois activités se partagent le temps :
+- la sélection : toutes les quelques heures, le classement pump.fun est relu et chaque
+  caller rejugé sur ses statistiques (une requête par caller) ;
+- le flux : les nouveaux calls de tout le site sont relevés, ceux des bons callers relayés ;
+- le suivi des prix : chaque call relayé est comparé à son prix au call, et une alerte
+  part quand il atteint x2, x5, x10, x20.
+
+Les deux premières passent par pump.fun, qui n'accepte qu'une requête toutes les 15 s
+environ : pendant une sélection, les relevés du flux alternent avec les statistiques et
+sont donc deux fois moins fréquents. Quand le flux est chargé, il passe devant. Le suivi
+des prix utilise d'autres sources et tourne à part.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+
+from .config import Config
+from .message import format_call, format_change, format_milestone, format_selection
+from .pumpfun import ApiError, Callout, Caller, RateLimited
+from .selection import judge
+from .store import ADDED, LEFT_RANKING, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
+from .telegram import SendError
+
+log = logging.getLogger("bot")
+
+MAX_PAUSE_S = 1800.0
+REMINDER_EVERY_S = 600.0
+HEARTBEAT_EVERY_S = 3600.0
+# Pages du flux relues au plus pour rattraper un retard (50 calls par page, une requête chacune)
+MAX_FEED_PAGES = 3
+
+
+class Bot:
+    def __init__(
+        self, cfg: Config, pump, tokens, prices, sender, store: Store, dry: bool = False, clock=time.time,
+        cards=None,
+    ):
+        self.cards = cards  # fabrique des images de calls (None : alertes en texte seulement)
+        self.cfg = cfg
+        self.pump = pump
+        self.tokens = tokens
+        self.prices = prices
+        self.sender = sender
+        self.store = store
+        self.dry = dry  # pas de Telegram : les messages sont affichés, pas envoyés
+        self.clock = clock
+        self.polls = 0
+        self.sent = 0
+        self.alerts = 0
+        self.queue: deque[Caller] = deque()  # callers du classement qui attendent d'être jugés
+        self.examined = 0
+        self.pending: list[Callout] = []  # calls dont l'envoi a échoué, à retenter
+        self.pinned = {account.wallet: account for account in cfg.accounts}
+        self.good: dict[str, CallerRow] = {}
+        self.good_wallets: dict[str, CallerRow] = {}
+        self._stats_turn = False
+        self._feed_busy = False  # le dernier relevé a dû lire plusieurs pages
+        self._last_problem = ("", 0.0)
+        self.reload_good()
+
+    # --- utilitaires -------------------------------------------------------------------
+
+    def _warn(self, message: str):
+        """Un même problème qui dure n'est rappelé que toutes les 10 minutes."""
+        last, when = self._last_problem
+        if message != last or self.clock() - when >= REMINDER_EVERY_S:
+            log.warning(message)
+            self._last_problem = (message, self.clock())
+
+    def now(self) -> float:
+        """Heure de pump.fun : celle de ce PC, corrigée de son écart avec celle du site."""
+        return self.clock() + getattr(self.pump, "clock_offset", 0.0)
+
+    def reload_good(self):
+        rows = self.store.good_callers() if self.cfg.selection.enabled else []
+        # Un seuil relevé dans config.toml s'applique tout de suite, sans attendre la prochaine sélection
+        rows = [row for row in rows if row.x2_pct is None or row.x2_pct >= self.cfg.selection.min_x2_pct]
+        self.good = {row.user_id: row for row in rows}
+        self.good_wallets = {row.wallet: row for row in rows}
+
+    def author(self, callout: Callout) -> tuple[str, str] | None:
+        """Nom et réussite de l'auteur s'il est suivi, None sinon."""
+        row = self.good.get(callout.user_id) or self.good_wallets.get(callout.wallet)
+        if row:
+            return row.name, row.reason
+        account = self.pinned.get(callout.wallet)
+        if account:
+            return account.name, ""
+        return None
+
+    async def announce(self, text: str):
+        """Message d'information sur la liste : s'il ne part pas, tant pis, le bot continue."""
+        if not self.cfg.selection.announce:
+            return
+        try:
+            await self.sender.send(text)
+        except SendError as e:
+            self._warn(f"Annonce non envoyée : {e}")
+
+    # --- sélection des bons callers ----------------------------------------------------
+
+    def selection_due(self) -> bool:
+        if not self.cfg.selection.enabled or self.queue:
+            return False
+        last = float(self.store.get("selection_ts") or 0)
+        return self.clock() - last >= self.cfg.selection.refresh_hours * 3600
+
+    async def start_selection(self):
+        """Relit le classement : ceux qui en sont sortis quittent la liste, les autres seront rejugés."""
+        callers = await self.pump.top_callers(self.cfg.selection.top)
+        if not callers:
+            raise ApiError("classement des callers vide")
+        dropped = self.store.drop_missing({c.user_id for c in callers}, self.clock())
+        self.reload_good()
+        for row in dropped:
+            log.info("%s retiré des bons callers : %s", row.name, LEFT_RANKING)
+            await self.announce(format_change(row.name, row.wallet, REMOVED, LEFT_RANKING))
+        self.queue.extend(callers)
+        self.examined = len(callers)
+        log.info("Sélection : %d callers du classement à juger", len(callers))
+
+    async def evaluate_next(self):
+        """Juge un caller du classement sur ses statistiques pump.fun."""
+        rule = self.cfg.selection
+        caller = self.queue.popleft()
+        try:
+            stats = await self.pump.caller_stats(caller.wallet, rule.window)
+        except ApiError:
+            self.queue.appendleft(caller)  # rejugé au prochain tour
+            raise
+        previous = self.store.caller(caller.user_id)
+        if stats is None and previous is not None:
+            # Statistiques momentanément absentes : on ne retire personne sur une panne
+            log.info("%s : statistiques indisponibles, verdict précédent conservé", caller.name)
+        else:
+            verdict = judge(stats, rule)
+            change = self.store.save_verdict(caller, stats, verdict, self.clock())
+            if change:
+                self.reload_good()
+                log.info("%s %s aux bons callers : %s", caller.name, "ajouté" if change == ADDED else "retiré", verdict.reason)
+                if self.store.get("selection_announced"):
+                    await self.announce(format_change(caller.name, caller.wallet, change, verdict.reason))
+        if not self.queue:
+            await self.finish_selection()
+
+    async def finish_selection(self):
+        self.store.set("selection_ts", self.clock())
+        good = self.store.good_callers()
+        log.info("Sélection terminée : %d bons callers sur %d examinés", len(good), self.examined)
+        if not self.store.get("selection_announced"):
+            # La première fois, un seul message résume la liste au lieu d'une annonce par caller
+            await self.announce(format_selection(good, self.examined, self.cfg.selection))
+            self.store.set("selection_announced", 1)
+
+    # --- relais des calls --------------------------------------------------------------
+
+    async def publish(self, callout: Callout, caller: str, record: str):
+        token = await self.tokens.lookup(callout.mint)
+        text = format_call(caller, callout, token, self.cfg.links, self.now(), record)
+        message_id = await self.sender.send(text)
+        self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
+
+    async def poll_feed(self) -> int:
+        """Relève les nouveaux calls du site et relaie ceux des callers suivis. Renvoie le nombre relayé."""
+        head = float(self.store.get("feed_head") or 0)
+        first_run = head == 0
+        collected: list[Callout] = []
+        token = ""
+        pages = 0
+        for _ in range(MAX_FEED_PAGES):
+            pages += 1
+            items, token = await self.pump.feed_new(token, self.cfg.min_position_usd)
+            fresh = [c for c in items if c.created_ts > head]
+            collected += fresh
+            # Page entamée par des calls déjà vus : tout ce qui est nouveau a été lu
+            if first_run or len(fresh) < len(items) or not items or not token:
+                break
+        else:
+            oldest = min(c.created_ts for c in collected)
+            log.warning(
+                "Trop de calls depuis le dernier relevé : ceux publiés entre %s et %s n'ont pas été lus",
+                time.strftime("%H:%M:%S", time.localtime(head)), time.strftime("%H:%M:%S", time.localtime(oldest)),
+            )
+        self.polls += 1
+        self._feed_busy = pages > 1
+        if collected:
+            self.store.set("feed_head", max(c.created_ts for c in collected))
+            # Lu par le Memebot, qui date les calls avec la même horloge que ce bot
+            self.store.set("clock_offset", f"{getattr(self.pump, 'clock_offset', 0.0):.1f}")
+        if first_run:
+            log.info("Flux des calls : suivi démarré, les calls déjà publiés sont ignorés")
+            return 0
+
+        followed = [c for c in collected if self.author(c)]
+        known = self.store.known([c.id for c in followed]) | {c.id for c in self.pending}
+        # Du plus ancien au plus récent, pour que le channel garde l'ordre des calls
+        todo = self.pending + sorted((c for c in followed if c.id not in known), key=lambda c: c.created_ts)
+        self.pending = []
+        sent = 0
+        for i, callout in enumerate(todo):
+            author = self.author(callout)
+            if author is None:
+                continue  # retiré de la liste entre-temps
+            caller, record = author
+            age = self.now() - callout.created_ts
+            if age > self.cfg.max_age_min * 60:
+                self.store.record(callout, caller, TOO_OLD, self.clock())
+                log.info("%s : call sur %s trop ancien (%.0f min), non envoyé", caller, callout.mint, age / 60)
+                continue
+            try:
+                await self.publish(callout, caller, record)
+            except SendError as e:
+                self._warn(f"Call de {caller} sur {callout.mint} non envoyé : {e}")
+                self.pending = todo[i:]  # retentés au prochain relevé, dans le même ordre
+                break
+            sent += 1
+            self.sent += 1
+            log.info("%s : call sur %s envoyé %.0f s après sa publication", caller, callout.mint, age)
+        return sent
+
+    # --- paliers atteints --------------------------------------------------------------
+
+    async def send_alert(self, call: TrackedCall, reached: float, multiple: float, now: float):
+        """L'alerte d'un palier, en réponse au call : avec l'image du call pour les gros paliers."""
+        text = format_milestone(call, reached, multiple, self.cfg.links, now)
+        image_from = self.cfg.alerts.image_from
+        if self.cards is not None and image_from and reached >= image_from:
+            image = await self.cards.build(call, reached, multiple, now)
+            if image:
+                try:
+                    await self.sender.send_photo(image, text, reply_to=call.message_id)
+                    return
+                except SendError as e:
+                    # L'image n'est qu'un plus : refusée, l'alerte part en texte
+                    self._warn(f"Image de l'alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+        await self.sender.send(text, reply_to=call.message_id)
+
+    async def check_milestones(self) -> int:
+        """Compare le prix des calls relayés à leur prix au call. Renvoie le nombre d'alertes envoyées."""
+        multiples = self.cfg.alerts.multiples
+        now = self.now()
+        calls = self.store.tracked_calls(now - self.cfg.alerts.track_hours * 3600, multiples[-1])
+        if not calls:
+            return 0
+        prices = await self.prices.usd([call.mint for call in calls])
+        alerts = 0
+        for call in calls:
+            price = prices.get(call.mint)
+            if not price:
+                continue
+            multiple = price / call.price_usd
+            reached = max((m for m in multiples if m <= multiple), default=0.0)
+            if reached <= call.milestone:
+                self.store.save_progress(call.callout_id, multiple, now)
+                continue
+            # Un bond de x1 à x6 donne une seule alerte, celle du palier le plus haut franchi
+            try:
+                await self.send_alert(call, reached, multiple, now)
+            except SendError as e:
+                self._warn(f"Alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+                self.store.save_progress(call.callout_id, multiple, now)
+                continue
+            self.store.save_progress(call.callout_id, multiple, now, milestone=reached)
+            alerts += 1
+            self.alerts += 1
+            log.info("%s : ×%g atteint sur %s (×%.2f)", call.caller, reached, call.mint, multiple)
+        return alerts
+
+    # --- boucles -----------------------------------------------------------------------
+
+    async def step(self):
+        """Une action auprès de pump.fun : la sélection quand elle est due, sinon le flux."""
+        if self.selection_due():
+            await self.start_selection()
+            return
+        # Un tour sur deux pour les statistiques, sauf si le flux a du retard à rattraper
+        if self.queue and not self._stats_turn and not self._feed_busy:
+            self._stats_turn = True
+            await self.evaluate_next()
+            return
+        self._stats_turn = False
+        await self.poll_feed()
+
+    async def pump_loop(self):
+        failures = 0
+        last_heartbeat = self.clock()
+        while True:
+            pause = 0.0
+            try:
+                await self.step()
+                if failures:
+                    log.info("pump.fun répond de nouveau")
+                failures = 0
+            except RateLimited as e:
+                pause = min(max(e.retry_after, self.cfg.interval_s), MAX_PAUSE_S)
+                log.warning("pump.fun limite les requêtes : pause de %.0f s", pause)
+            except ApiError as e:
+                failures += 1
+                pause = min(self.cfg.interval_s * 2 ** min(failures, 5), 300.0)
+                self._warn(f"Relevé impossible : {e}")
+            except Exception:
+                # Une erreur imprévue ne doit pas arrêter le bot
+                failures += 1
+                pause = 60.0
+                log.exception("Erreur inattendue")
+            if pause:
+                await asyncio.sleep(pause)
+
+            if self.clock() - last_heartbeat >= HEARTBEAT_EVERY_S:
+                last_heartbeat = self.clock()
+                log.info(
+                    "Toujours en marche : %d bons callers, %d relevés, %d calls relayés, %d alertes depuis le lancement",
+                    len(self.good), self.polls, self.sent, self.alerts,
+                )
+
+    async def milestone_loop(self):
+        while True:
+            try:
+                await self.check_milestones()
+            except Exception:
+                log.exception("Erreur inattendue pendant le suivi des prix")
+            await asyncio.sleep(self.cfg.alerts.check_s)
+
+    async def run(self):
+        followed = [f"{len(self.good)} bons callers"] if self.cfg.selection.enabled else []
+        followed += [account.name for account in self.cfg.accounts]
+        log.info("Suivi de %s ; un relevé toutes les %.0f s", ", ".join(followed), self.cfg.interval_s)
+        await asyncio.gather(self.pump_loop(), self.milestone_loop())
