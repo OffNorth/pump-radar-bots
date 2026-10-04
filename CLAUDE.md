@@ -70,7 +70,11 @@ abo-bot/
 3. `git add <fichiers précis>`, jamais `git add .` à l'aveugle (risque d'embarquer un secret).
 4. Message de commit court, en français, qui dit le « pourquoi ».
 5. `git push` en finissant, et note l'état dans la section « Journal » ci-dessous.
-6. Les conversations Claude ne se synchronisent pas : ce qui doit être partagé (décisions, pièges
+6. **Chaque modification s'explique dans `CHANGEMENTS.md`**, dans le même commit : ce qui change, pourquoi, comment
+   l'activer et l'annuler, ce qu'il faut surveiller, ce qui a été vérifié ou non. Ce fichier est écrit pour l'autre personne,
+   qui n'a pas vu la modification : pas de jargon inutile, entrée la plus récente en haut. Claude doit le faire sans qu'on
+   le lui demande, et dire clairement dans l'entrée ce qui n'a pas été testé en conditions réelles.
+7. Les conversations Claude ne se synchronisent pas : ce qui doit être partagé (décisions, pièges
    découverts, état d'avancement) s'écrit ici, dans le dépôt.
 
 ## Journal des décisions et pièges (à compléter à chaque session)
