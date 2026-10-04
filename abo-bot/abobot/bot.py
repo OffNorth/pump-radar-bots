@@ -10,6 +10,8 @@ import logging
 import time
 from decimal import Decimal
 
+from . import callsinfo
+from .callsinfo import CallsDbError
 from .config import LAMPORTS_PER_SOL, Config, Plan
 from .solana import Payment, RpcError
 from .store import TRIAL, Member, Store
@@ -413,7 +415,7 @@ class Bot:
             await self.send_plans(user)
         elif command == "/id":
             await self.dm(user["id"], f"Ton identifiant Telegram : <code>{user['id']}</code>")
-        elif command in ("/abonnes", "/offrir", "/retirer"):
+        elif command in ("/abonnes", "/offrir", "/retirer", "/callers", "/stats", "/etat", "/aide"):
             await self.refresh_admins()
             if user["id"] in self.admins:
                 await self.admin_command(user["id"], command, arg.split())
@@ -441,6 +443,10 @@ class Bot:
             "/abonnes : qui est en essai, abonné, expiré\n"
             "/offrir <code>@pseudo 30</code> : ajouter des jours à quelqu'un (ou son identifiant)\n"
             "/retirer <code>@pseudo</code> : couper l'accès de quelqu'un et le sortir\n\n"
+            "/callers : combien de callers sont suivis, et lesquels\n"
+            "/stats : calls relayés, taux de x2 observé, abonnés\n"
+            "/etat : le bot des calls est-il en marche ?\n"
+            "/aide : cette liste\n\n"
             "Je te préviens ici à chaque paiement."
         )
 
@@ -451,6 +457,12 @@ class Bot:
         now = self.now()
         if command == "/abonnes":
             await self.dm(admin_id, self.members_text(now))
+            return
+        if command == "/aide":
+            await self.dm(admin_id, self.admin_help())
+            return
+        if command in ("/callers", "/stats", "/etat"):
+            await self.dm(admin_id, self.calls_report(command, now))
             return
         m = self.find(args[0]) if args else None
         if m is None:
@@ -477,6 +489,80 @@ class Bot:
             self.store.update(m.user_id, until=now, trial_used=1)
             kicked = await self.kick(m.user_id)
             await self.dm(admin_id, f"✅ Accès de {html.escape(m.shown)} coupé" + ("." if kicked else ", mais je n'ai pas pu le sortir."))
+
+    # --- ce que fait le bot des calls (lecture seule de sa mémoire) ---
+
+    def calls_report(self, command: str, now: float) -> str:
+        """Texte de /callers, /stats ou /etat. Une base introuvable ou illisible donne un message clair, jamais une erreur."""
+        try:
+            if command == "/callers":
+                return self.callers_text(now)
+            if command == "/stats":
+                return self.stats_text(now)
+            return self.health_text(now)
+        except CallsDbError as e:
+            return f"⚠️ {html.escape(str(e), quote=False)}"
+
+    def callers_text(self, now: float, shown: int = 15) -> str:
+        info = callsinfo.callers_overview(self.cfg.calls_db_path)
+        if info.selection_ts:
+            when = f"Dernière sélection complète : il y a {fmt_left(now - info.selection_ts)} ({fmt_date(info.selection_ts)})."
+        else:
+            when = "Aucune sélection complète pour l'instant (le bot des calls vient de démarrer ?)."
+        lines = [f"👥 <b>{len(info.followed)} callers suivis</b> sur {info.judged} jugés à la dernière sélection.", when, ""]
+        for i, c in enumerate(info.followed[:shown], start=1):
+            lines.append(f"{i}. <b>{html.escape(c.name)}</b> · {c.x2_pct or 0:.0f} % de x2 · {c.calls or 0} calls")
+        if len(info.followed) > shown:
+            lines.append(f"… et {len(info.followed) - shown} autres")
+        if not info.followed:
+            lines.append("Aucun caller ne remplit les critères pour l'instant.")
+        lines.append("\nLa liste se met à jour toute seule (le bot des calls rejuge tout le monde toutes les 6 h).")
+        return "\n".join(lines)
+
+    def stats_text(self, now: float) -> str:
+        act = callsinfo.activity(self.cfg.calls_db_path, now)
+        members = [m for m in self.store.all_members() if m.user_id not in self.admins and m.trial_used]
+        active = [m for m in members if m.until > now]
+        payments, total = self.store.revenue()
+        lines = [
+            "📊 <b>Calls relayés</b>",
+            f"• dernières 24 h : <b>{act.relayed_24h}</b>",
+            f"• 7 derniers jours : <b>{act.relayed_7d}</b>",
+        ]
+        if act.rate_calls >= callsinfo.MIN_CALLS_FOR_RATE:
+            lines.append(
+                f"• montés à x2 ou plus : <b>{act.rate_x2} sur {act.rate_calls}</b> ({100 * act.rate_x2 / act.rate_calls:.0f} %), "
+                f"à x5 ou plus : {act.rate_x5} ({100 * act.rate_x5 / act.rate_calls:.0f} %)"
+            )
+            lines.append("  <i>(calls relayés il y a 3 à 7 jours, suivi de 72 h terminé ; « x2 » = le prix a touché x2 depuis le prix du call)</i>")
+        else:
+            lines.append(f"• taux de x2 : pas encore assez de recul ({act.rate_calls} calls de plus de 3 jours, il en faut {callsinfo.MIN_CALLS_FOR_RATE})")
+        lines += [
+            "",
+            "👥 <b>Abonnés</b>",
+            f"• {sum(1 for m in active if not m.paid)} en essai, {sum(1 for m in active if m.paid)} abonnés, {len(members) - len(active)} expirés",
+            f"• {payments} paiements, {fmt_sol(total)} SOL encaissés",
+        ]
+        return "\n".join(lines)
+
+    def health_text(self, now: float) -> str:
+        h = callsinfo.health(self.cfg.calls_db_path)
+        lines = ["🩺 <b>État du bot des calls</b>"]
+        if h.feed_ts is None:
+            lines.append("• ⚠️ Il n'a encore rien lu sur pump.fun (pas lancé ?).")
+        elif now - h.feed_ts > callsinfo.FEED_STALE_S:
+            lines.append(f"• ⚠️ Dernier call vu sur pump.fun il y a <b>{fmt_left(now - h.feed_ts)}</b> : le bot des calls semble arrêté ou bloqué.")
+        else:
+            lines.append(f"• ✅ En marche : dernier call vu sur pump.fun il y a {fmt_left(now - h.feed_ts)}.")
+        lines.append(
+            f"• Dernier call relayé dans le channel : il y a {fmt_left(now - h.last_relayed_ts)}." if h.last_relayed_ts
+            else "• Aucun call relayé pour l'instant."
+        )
+        lines.append(
+            f"• Dernière sélection des callers : il y a {fmt_left(now - h.selection_ts)}, {h.followed} callers suivis." if h.selection_ts
+            else f"• Sélection des callers en cours (première fois) : {h.followed} callers retenus pour l'instant."
+        )
+        return "\n".join(lines)
 
     def members_text(self, now: float) -> str:
         members = [m for m in self.store.all_members() if m.user_id not in self.admins and m.trial_used]

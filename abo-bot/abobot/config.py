@@ -56,6 +56,8 @@ class Config:
     telegram_chat_id: str = ""
     db_path: Path = ROOT / "data" / "abonnes.db"
     log_path: Path = ROOT / "data" / "bot.log"
+    # Mémoire du bot des calls, lue en lecture seule par /callers, /stats et /etat
+    calls_db_path: Path = ROOT.parent / "pumpfun-calls-bot" / "data" / "callers.db"
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -145,6 +147,9 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         raise ConfigError("[reminders] hours doit être une liste d'heures, par exemple [48, 24]")
 
     plans = _plans(raw)
+    # Mémoire du bot des calls : par défaut le dossier voisin ; un chemin relatif part de ce dossier-ci
+    calls_db = str((raw.get("calls_bot") or {}).get("db_path") or "").strip()
+    calls_db_path = (root / calls_db).resolve() if calls_db else root.parent / "pumpfun-calls-bot" / "data" / "callers.db"
     return Config(
         trial_days=_number(access, "trial_days", 7.0, 0.0, "access"),
         trial_deposit_lamports=_deposit(access, plans),
@@ -161,6 +166,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),
         db_path=root / "data" / "abonnes.db",
         log_path=root / "data" / "bot.log",
+        calls_db_path=calls_db_path,
     )
 
 

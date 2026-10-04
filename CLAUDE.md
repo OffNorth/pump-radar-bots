@@ -112,6 +112,7 @@ run.py                  point d'entrée. Options : --check (vérifie bot, groupe
 abobot/bot.py           toute la logique : accès, essai, commandes de paiement, crédit, commandes d'administration
 abobot/store.py         mémoire SQLite (data/abonnes.db) : members, orders, payments, meta
 abobot/solana.py        lecture des paiements reçus par le wallet via le RPC (aucune clé privée)
+abobot/callsinfo.py      lecture SEULE de la mémoire du bot des calls (callers.db) pour /callers, /stats, /etat : n'écrit jamais dedans
 abobot/telegram.py, config.py, log.py
 tests/                  unittest avec faux Telegram et faux RPC
 ```
@@ -124,7 +125,11 @@ tests/                  unittest avec faux Telegram et faux RPC
 - **Lecture des paiements** : on lit les transactions du wallet depuis un curseur (`cursor` dans `meta`) ; au tout premier lancement le curseur est
   posé sur la dernière transaction, donc l'historique du wallet ne règle aucune commande. « L'expéditeur » d'un paiement = le premier compte de la
   transaction (celui qui paie les frais).
-- **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé (`/abonnes`, `/offrir`, `/retirer`).
+- **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé : `/abonnes`, `/offrir`, `/retirer`, et
+  `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/etat` (le bot des calls tourne-t-il ?), `/aide`. **C'est `abo-bot` qui répond**,
+  car c'est le seul à lire les messages privés (les deux bots partagent le même bot Telegram). Pour `/callers`, `/stats` et `/etat`, il lit
+  `pumpfun-calls-bot/data/callers.db` **en lecture seule** (`[calls_bot] db_path`). Ne jamais écrire dans cette base depuis `abo-bot`. Si la structure
+  des tables `callers`, `calls`, `meta` change dans `pumpfun-calls-bot/callsbot/store.py`, adapte `abobot/callsinfo.py` (le test `test_commandes.py` le signale).
 - **Le propriétaire du groupe est prévenu en privé** à chaque paiement ; il doit avoir ouvert le bot une fois (`/start`).
 - Les paiements en **SOL uniquement** sont vus (pas les USDC).
 - `.env` : si `abo-bot/.env` est vide, le bot reprend `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` de `pumpfun-calls-bot/.env` (voir `SIBLING_ENV`
