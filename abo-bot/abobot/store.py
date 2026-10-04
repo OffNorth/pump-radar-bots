@@ -17,6 +17,7 @@ PENDING = "attente"
 PAID = "paye"
 EXPIRED = "expire"
 CANCELLED = "annule"  # remplacée par une autre formule
+VOID = "perime"  # son prix déduisait un dépôt d'essai qui a servi depuis : la payer ne donne plus rien
 
 # Nature d'une commande : un abonnement, ou le dépôt qui active l'essai
 PLAN = "plan"
@@ -216,9 +217,9 @@ class Store:
         encore : celui qui paie un peu tard a quand même payé.
         """
         row = self.db.execute(
-            "SELECT * FROM orders WHERE lamports = ? AND status != ? AND created_ts >= ?"
+            "SELECT * FROM orders WHERE lamports = ? AND status NOT IN (?, ?) AND created_ts >= ?"
             " ORDER BY status = ? DESC, id DESC",
-            (lamports, PAID, since, PENDING),
+            (lamports, PAID, VOID, since, PENDING),
         ).fetchone()
         return Order(**row) if row else None
 
@@ -240,7 +241,8 @@ class Store:
         """
         Note le paiement et, s'il règle une commande, prolonge l'accès : tout ou rien.
         Dépôt d'essai : l'essai démarre et `credit` est gardé pour le premier abonnement.
-        Abonnement : l'accès est prolongé et le crédit de dépôt, consommé.
+        Abonnement : l'accès est prolongé et le crédit de dépôt, consommé. Les autres commandes
+        du membre, dont le prix déduisait ce même dépôt, sont périmées : il n'est déduit qu'une fois.
         """
         with self.db:
             self.db.execute(
@@ -259,6 +261,14 @@ class Store:
                         (until, credit, order.user_id),
                     )
                 else:
+                    used = self.db.execute(
+                        "SELECT credit_lamports FROM members WHERE user_id = ?", (order.user_id,)
+                    ).fetchone()
+                    if used and used["credit_lamports"]:
+                        self.db.execute(
+                            "UPDATE orders SET status = ? WHERE user_id = ? AND kind = ? AND status != ? AND id != ?",
+                            (VOID, order.user_id, PLAN, PAID, order.id),
+                        )
                     self.db.execute(
                         "UPDATE members SET until = ?, paid = 1, trial_used = 1, credit_lamports = 0,"
                         " reminded_h = NULL WHERE user_id = ?",

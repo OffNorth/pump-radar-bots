@@ -22,6 +22,38 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-04 : fusion des quatre branches de Valentin dans `main`, et `abo-bot` : dépôt d'essai déduit une seule fois
+
+- **Branche :** directement sur `main`, à la demande du propriétaire du dépôt (fusions avec commit de fusion, puis le correctif).
+- **Auteur :** zig, avec Claude.
+- **État :** fusionné. Les entrées ci-dessous marquées « proposé, pas encore fusionné » sont donc maintenant **dans `main`**
+  et actives au prochain lancement des bots (l'essai avec dépôt reste désactivé tant que `trial_deposit_sol = 0`).
+
+### Le bug corrigé
+Avec l'essai avec dépôt activé, le dépôt pouvait être déduit **deux fois** : la personne cliquait « 1 mois » puis « 3 mois »
+avant de payer, recevait deux montants déjà réduits du dépôt, et payait les deux. Reproduit avant correction : 127 jours pour
+3,9503 SOL au lieu de 4.
+
+### Ce qui change
+Quand un abonnement consomme le dépôt, les autres commandes non payées de ce membre passent à l'état `perime` (`VOID` dans
+`abobot/store.py`) et ne sont plus reconnues. Si la personne paie quand même l'un de ces anciens montants, le paiement n'est
+attribué à personne : le propriétaire est prévenu comme pour tout montant inconnu, et crédite à la main avec `/offrir`.
+Le montant périmé n'est redonné à personne pendant 24 h. En redemandant la formule, la personne obtient le plein tarif.
+
+### Ce qu'il faut savoir
+- Sans dépôt (`trial_deposit_sol = 0`), rien ne change : aucune commande n'est jamais périmée.
+- Cas rare : une commande plein tarif créée *avant* le dépôt d'essai est périmée elle aussi au premier abonnement. La payer
+  ensuite déclenche l'alerte au propriétaire au lieu d'un crédit automatique.
+
+### Fichiers modifiés
+`abo-bot/abobot/store.py` (`VOID`, `record_payment`, `match_order`), `abo-bot/tests/test_depot.py` (un test de plus).
+
+### Vérifié, et pas vérifié
+- Vérifié : 36 tests verts pour `abo-bot`, 130 pour `pumpfun-calls-bot`, sur `main` après fusion.
+- **Pas vérifié :** un vrai paiement et un vrai Telegram, comme pour le reste.
+
+---
+
 ## 2026-10-04 : `pumpfun-calls-bot` : relais des calls plus rapide
 
 - **Branche :** `valentin/vitesse-relais` (à partir de `valentin/selection-callers`, elle-même à partir de

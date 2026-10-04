@@ -90,6 +90,26 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         await self.bot.handle(click(ALICE, "plan:0"))
         self.assertEqual(self.store.pending_order(100).lamports, LAMPORTS_PER_SOL + AMOUNT_STEP)
 
+    async def test_deposit_is_not_deducted_twice_through_two_orders(self):
+        self.cfg.plans.append(Plan("3 mois", 90.0, 3 * LAMPORTS_PER_SOL))
+        await self.deposit(ALICE, "dep1")
+        await self.bot.handle(click(ALICE, "plan:0"))
+        one = self.store.pending_order(100).lamports
+        await self.bot.handle(click(ALICE, "plan:1"))
+        three = self.store.pending_order(100).lamports
+        self.assertEqual(three, 3 * LAMPORTS_PER_SOL - DEPOSIT + AMOUNT_STEP)
+        self.rpc.add("sub1", one, sender="Sender111")
+        await self.bot.check_payments()
+        until = self.store.member(100).until
+        # L'autre commande déduisait le même dépôt : la payer ne donne rien, le propriétaire est prévenu
+        self.rpc.add("sub2", three, sender="Sender111")
+        await self.bot.check_payments()
+        self.assertEqual(self.store.member(100).until, until)
+        self.assertIn("aucune commande", self.tg.texts(1)[-1])
+        # Redemandée, la formule est au plein tarif, sur un montant jamais donné
+        await self.bot.handle(click(ALICE, "plan:1"))
+        self.assertEqual(self.store.pending_order(100).lamports, 3 * LAMPORTS_PER_SOL + AMOUNT_STEP)
+
     async def test_extra_in_the_unique_amount_is_not_credited(self):
         lamports = await self.deposit(ALICE, "dep1")
         self.assertEqual(lamports, DEPOSIT + AMOUNT_STEP)
