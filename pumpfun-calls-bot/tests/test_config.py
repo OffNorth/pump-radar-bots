@@ -12,8 +12,12 @@ class ConfigTest(unittest.TestCase):
     def test_defaults(self):
         cfg = parse_config({}, {})
         self.assertTrue(cfg.selection.enabled)
-        self.assertEqual((cfg.selection.top, cfg.selection.window, cfg.selection.min_calls), (50, "weekly", 5))
-        self.assertEqual(cfg.selection.min_x2_pct, 50.0)
+        self.assertEqual((cfg.selection.top, cfg.selection.window, cfg.selection.min_calls), (100, "weekly", 5))
+        self.assertEqual(cfg.selection.min_x2_pct, 60.0)
+        # Régularité sur 30 jours : activée par défaut
+        self.assertEqual(
+            (cfg.selection.check_month, cfg.selection.month_min_calls, cfg.selection.month_min_x2_pct), (True, 10, 50.0)
+        )
         self.assertEqual(cfg.alerts.multiples, [2.0, 5.0, 10.0, 20.0])
         self.assertEqual(cfg.alerts.image_from, 5.0)
         self.assertEqual(cfg.interval_s, 15.0)
@@ -42,6 +46,9 @@ class ConfigTest(unittest.TestCase):
             {"selection": {"top": 500}},
             {"selection": {"min_x2_pct": 150}},
             {"selection": {"announce": "oui"}},
+            {"selection": {"check_month": "oui"}},
+            {"selection": {"month_min_calls": 0}},
+            {"selection": {"month_min_x2_pct": 150}},
             {"alerts": {"multiples": [1, 2]}},
             {"alerts": {"multiples": "x2"}},
             {"alerts": {"check_s": 5}},

@@ -29,6 +29,8 @@ class FakePump:
             GOOD.wallet: CallerStats(calls=20, x2_pct=80.0, median_multiple=3.0, average_multiple=5.0),
             BAD.wallet: CallerStats(calls=20, x2_pct=20.0, median_multiple=1.3, average_multiple=1.5),
         }
+        # Statistiques sur 30 jours (régularité). Absentes par défaut : le critère du mois est alors ignoré
+        self.month: dict[str, CallerStats | None] = {}
         self.stats_error: ApiError | None = None
         self.feed_requests = 0
         self.log: list[str] = []  # ordre des requêtes
@@ -49,6 +51,13 @@ class FakePump:
         if self.stats_error:
             raise self.stats_error
         return self.stats[wallet]
+
+    async def caller_stats_windows(self, wallet, windows):
+        """Une seule requête pour la période jugée et le mois, comme le vrai pump.fun."""
+        self.log.append("stats")
+        if self.stats_error:
+            raise self.stats_error
+        return {windows[0]: self.stats[wallet], "monthly": self.month.get(wallet)}
 
 
 class FakeTokens:
@@ -194,6 +203,52 @@ class SelectionTest(BotCase):
         with self.assertRaises(ApiError):
             await self.bot.start_selection()
         self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_month_must_hold_too(self):
+        """Excellent sur 7 jours mais faible sur 30 jours : pas retenu (une bonne semaine peut être de la chance)."""
+        self.pump.month[GOOD.wallet] = CallerStats(calls=100, x2_pct=30.0, median_multiple=1.4, average_multiple=1.8)
+        await self.select()
+        self.assertEqual(self.store.good_callers(), [])
+        self.assertIn("30 jours", self.store.caller("u-good").reason)
+
+    async def test_month_with_too_few_calls_not_selected(self):
+        self.pump.month[GOOD.wallet] = CallerStats(calls=6, x2_pct=100.0, median_multiple=4.0, average_multiple=4.0)
+        await self.select()
+        self.assertEqual(self.store.good_callers(), [])
+        self.assertIn("calls sur 30 jours", self.store.caller("u-good").reason)
+
+    async def test_good_week_and_good_month_selected(self):
+        self.pump.month[GOOD.wallet] = CallerStats(calls=100, x2_pct=78.0, median_multiple=3.0, average_multiple=5.0)
+        await self.select()
+        self.assertEqual([row.name for row in self.store.good_callers()], ["bonCaller"])
+        self.assertIn("78 % sur 30 jours", self.store.caller("u-good").reason)
+
+    async def test_month_check_can_be_turned_off(self):
+        self.cfg.selection.check_month = False
+        self.pump.month[GOOD.wallet] = CallerStats(calls=100, x2_pct=10.0, median_multiple=1.0, average_multiple=1.0)
+        await self.select()
+        self.assertEqual(len(self.store.good_callers()), 1)
+
+    async def test_stats_are_fetched_once_per_caller(self):
+        """La semaine et le mois viennent de la même requête : pas de requête en plus par caller."""
+        await self.select()
+        self.assertEqual(self.pump.log.count("stats"), 2)  # GOOD et BAD, une requête chacun
+
+    async def test_list_updates_itself_at_each_cycle(self):
+        """Cycle complet sans intervention : un ancien bon caller sort, un nouveau entre, selon les critères."""
+        await self.select()
+        self.assertEqual([r.name for r in self.store.good_callers()], ["bonCaller"])
+        self.sender.sent.clear()
+        # Six heures plus tard : le bon caller a baissé, l'autre s'est mis à réussir
+        self.pump.stats[GOOD.wallet] = CallerStats(calls=22, x2_pct=35.0, median_multiple=1.5, average_multiple=1.7)
+        self.pump.stats[BAD.wallet] = CallerStats(calls=30, x2_pct=70.0, median_multiple=2.8, average_multiple=3.5)
+        self.now += 6 * 3600 + 1
+        self.assertTrue(self.bot.selection_due())  # le cycle repart tout seul
+        await self.select()
+        self.assertEqual([r.name for r in self.store.good_callers()], ["mauvaisCaller"])
+        texts = " ".join(self.sender.sent)
+        self.assertIn("retiré des bons callers", texts)
+        self.assertIn("ajouté aux bons callers", texts)
 
     async def test_selection_due_again_after_refresh_delay(self):
         self.assertTrue(self.bot.selection_due())

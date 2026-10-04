@@ -2,7 +2,8 @@
 Qui est un « bon caller » : la règle de sélection, sans rien d'autre.
 
 Un caller du classement est retenu si, sur la période choisie, il a publié assez de calls
-et qu'une part suffisante d'entre eux est montée à x2. Il est retiré dès que ce n'est plus vrai.
+et qu'une part suffisante d'entre eux est montée à x2, ET (régularité) s'il tient aussi sur 30 jours.
+Il est retiré dès que ce n'est plus vrai.
 """
 
 from __future__ import annotations
@@ -19,7 +20,12 @@ class Verdict:
     reason: str
 
 
-def judge(stats: CallerStats | None, rule: Selection) -> Verdict:
+def judge(stats: CallerStats | None, rule: Selection, month: CallerStats | None = None) -> Verdict:
+    """
+    `stats` : la période jugée (7 jours par défaut). `month` : les 30 jours, pour la régularité.
+    Statistiques du mois absentes (pump.fun ne les donne pas) : le critère du mois est ignoré,
+    on ne retire personne sur un trou de données.
+    """
     period = rule.window_label
     if stats is None:
         return Verdict(False, "statistiques indisponibles sur pump.fun")
@@ -31,4 +37,13 @@ def judge(stats: CallerStats | None, rule: Selection) -> Verdict:
     summary = f"x2 sur {pct} % de ses {stats.calls} calls sur {period}"
     if pct < rule.min_x2_pct:
         return Verdict(False, f"{summary} (minimum {rule.min_x2_pct:.0f} %)")
-    return Verdict(True, summary)
+    if not rule.check_month or rule.window == "monthly" or month is None:
+        return Verdict(True, summary)
+    # Régularité : la bonne période doit aussi se retrouver sur 30 jours
+    month_pct = round(month.x2_pct)
+    month_summary = f"{month_pct} % sur 30 jours ({month.calls} calls)"
+    if month.calls < rule.month_min_calls:
+        return Verdict(False, f"{summary} mais seulement {month.calls} calls sur 30 jours (minimum {rule.month_min_calls})")
+    if month_pct < rule.month_min_x2_pct:
+        return Verdict(False, f"{summary} mais {month_summary} (minimum {rule.month_min_x2_pct:.0f} %)")
+    return Verdict(True, f"{summary} · {month_summary}")

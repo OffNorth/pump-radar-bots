@@ -64,10 +64,17 @@ class Selection:
     """Qui est un « bon caller » : pris dans le classement pump.fun, gardé tant que ses calls font x2."""
 
     enabled: bool = True
-    top: int = 50
+    # Callers examinés dans le classement. Le classement est trié par récompenses reçues, pas par
+    # fiabilité : un caller régulier mais moins bien classé n'est vu que si la liste est assez large.
+    top: int = 100
     window: str = "weekly"
     min_calls: int = 5
-    min_x2_pct: float = 50.0
+    min_x2_pct: float = 60.0
+    # Régularité : en plus de la période jugée, le caller doit aussi tenir sur 30 jours. Un caller
+    # excellent une seule semaine (chance) est écarté. pump.fun donne les deux dans la même requête.
+    check_month: bool = True
+    month_min_calls: int = 10
+    month_min_x2_pct: float = 50.0
     refresh_hours: float = 6.0
     announce: bool = True
 
@@ -178,10 +185,13 @@ def _selection(table: dict) -> Selection:
         raise ConfigError(f"[selection] window doit valoir {', '.join(WINDOWS)}")
     return Selection(
         enabled=_flag(table, "enabled", True, "selection"),
-        top=int(_number(table, "top", 50, 1, "selection", MAX_TOP)),
+        top=int(_number(table, "top", 100, 1, "selection", MAX_TOP)),
         window=window,
         min_calls=int(_number(table, "min_calls", 5, 1, "selection")),
-        min_x2_pct=_number(table, "min_x2_pct", 50.0, 0.0, "selection", 100.0),
+        min_x2_pct=_number(table, "min_x2_pct", 60.0, 0.0, "selection", 100.0),
+        check_month=_flag(table, "check_month", True, "selection"),
+        month_min_calls=int(_number(table, "month_min_calls", 10, 1, "selection")),
+        month_min_x2_pct=_number(table, "month_min_x2_pct", 50.0, 0.0, "selection", 100.0),
         refresh_hours=_number(table, "refresh_hours", 6.0, 1.0, "selection"),
         announce=_flag(table, "announce", True, "selection"),
     )

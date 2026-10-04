@@ -131,7 +131,9 @@ class Bot:
         rule = self.cfg.selection
         caller = self.queue.popleft()
         try:
-            stats = await self.pump.caller_stats(caller.wallet, rule.window)
+            # Une seule requête donne la période jugée et les 30 jours (régularité)
+            windows = await self.pump.caller_stats_windows(caller.wallet, (rule.window, "monthly"))
+            stats, month = windows[rule.window], windows["monthly"]
         except ApiError:
             self.queue.appendleft(caller)  # rejugé au prochain tour
             raise
@@ -140,7 +142,7 @@ class Bot:
             # Statistiques momentanément absentes : on ne retire personne sur une panne
             log.info("%s : statistiques indisponibles, verdict précédent conservé", caller.name)
         else:
-            verdict = judge(stats, rule)
+            verdict = judge(stats, rule, month)
             change = self.store.save_verdict(caller, stats, verdict, self.clock())
             if change:
                 self.reload_good()
