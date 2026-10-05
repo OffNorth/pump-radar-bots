@@ -40,7 +40,7 @@ d'abonnement. Si une demande implique une clé privée, une seed phrase ou un en
 
 ## 3. Règles à ne jamais enfreindre
 
-1. **Aucun secret dans Git.** `.env` (token Telegram, identifiant du channel), `data/` (bases SQLite, journaux) et `venv/` sont
+1. **Aucun secret dans Git.** `.env` (token Telegram, identifiant du channel, adresse du webhook Discord), `data/` (bases SQLite, journaux) et `venv/` sont
    ignorés. Ne jamais les committer, ni les afficher, ni les coller dans un message, un commit ou une issue. Si un token a fuité :
    le régénérer chez @BotFather. Le token fait partie de l'URL appelée : il ne doit **jamais** apparaître dans un journal ni dans
    un message d'erreur (le code décrit les erreurs par leur nature, jamais par l'URL).
@@ -70,6 +70,7 @@ callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, J
 callsbot/market.py + card.py  bougies GeckoTerminal et image envoyée aux gros paliers (Pillow)
 callsbot/video.py   la même image en vidéo de 7 s (option [alerts] video) : déroulé et fabrication du MP4 avec ffmpeg
 callsbot/inbox.py   petit serveur local (127.0.0.1:8790) qui reçoit ce que lit l'extension Chrome
+callsbot/discord.py copie d'un call sur N de quelques callers vers un salon Discord, par un webhook (option [discord])
 callsbot/message.py textes Telegram (HTML) ; telegram.py envoi ; config.py réglages ; log.py journal
 extension/          extension Chrome (scanner.js, content.js, background.js, popup) — port 8790 fixe, réglée sur la structure de J7 du 3 octobre 2026
 tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests/scanner.test.js
@@ -97,6 +98,15 @@ gain défile, puis l'image finale reste. Une `Scene` (`card.py`) dessine l'image
 - **L'image fixe ne doit pas changer** quand on touche à la vidéo : elle est le dernier instant de la scène. Vérifié au pixel près le 5 octobre 2026.
 - Le dessin se fait sur **un seul fil d'exécution, exprès** : en parallèle on gagnerait 2 s, mais Pillow et FreeType n'y sont pas garantis sûrs,
   et un plantage arrêterait le bot.
+
+### Copie vers Discord (`[discord]`, **désactivée par défaut**)
+Vitrine du channel payant : un call sur `every` (3) de chaque caller de `callers` est recopié dans un salon du serveur Discord, par un
+webhook, juste après son envoi sur Telegram (`Bot.copy_to_discord`, `discord.Mirror`). Le message **ne nomme pas le caller** et s'affiche
+sous le nom `username`. Le compte « 1 sur N » est gardé dans `meta` (clés `discord_count:…`).
+- **L'adresse du webhook est un secret** (`DISCORD_WEBHOOK_URL` dans `.env`) : même règle que le token Telegram, elle ne doit jamais
+  apparaître dans un journal, une erreur, `config.toml` ou Git.
+- **Discord ne doit jamais retarder ni bloquer Telegram** : la copie part après, avec 4 s au plus, et un échec n'est pas retenté.
+- Rien d'autre ne part sur Discord (ni paliers, ni liste des callers). Aucun envoi réel n'a encore été essayé.
 
 ### Sélection des bons callers (`[selection]`, toutes les `refresh_hours` h)
 1. Lire le classement public (`/payouts/leaderboard`, 7 jours) : les `top` premiers (100 par défaut, 200 au plus). **Le classement est trié par
@@ -221,6 +231,7 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   sélection des callers plus fiable (100 callers, seuil 60 %, régularité 30 jours), relais plus rapide (7,5 s, flux prioritaire, fiches parallèles). Raisons et
   réglages d'annulation dans `CHANGEMENTS.md`.
 - **2026-10-05** : vidéo à la place de l'image aux gros paliers, en option (`[alerts] video`, désactivée par défaut), branche `zig/video-paliers`.
+- **2026-10-05** : copie d'un call sur 3 du caller « ely » vers un salon Discord, sous le nom de zig, en option (`[discord]`, désactivée par défaut), branche `zig/discord-signaux`.
 - **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
   toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises.

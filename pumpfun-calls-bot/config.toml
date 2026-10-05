@@ -123,6 +123,31 @@ links = [
     { label = "DexScreener", url = "https://dexscreener.com/solana/{mint}" },
 ]
 
+# Vitrine sur Discord : une partie des calls de quelques callers est recopiée dans un salon du
+# serveur Discord (par exemple un salon de signaux gratuits), en plus du channel Telegram.
+# Le message Discord ne nomme pas le caller : il donne le token, son adresse, sa market cap au
+# call et les liens ci-dessus. Les alertes de paliers (x2, x5…) ne partent pas sur Discord.
+# Il faut un « webhook » du salon : sur Discord, Modifier le salon > Intégrations > Webhooks >
+# Nouveau webhook > Copier l'URL du webhook, puis colle-la dans .env (DISCORD_WEBHOOK_URL).
+# Cette adresse est un secret : qui l'a peut écrire dans le salon. Ne la mets jamais ici.
+[discord]
+# true : la copie est active (il faut aussi DISCORD_WEBHOOK_URL dans .env). false : rien ne part.
+enabled = false
+# Callers recopiés : leur nom pump.fun, sans tenir compte des majuscules (ou leur adresse de wallet).
+# Seuls leurs calls relayés sur Telegram comptent : si le caller sort de la liste des bons callers,
+# plus rien n'est recopié tant qu'il n'y revient pas.
+callers = ["ely"]
+# Un call sur combien est recopié, pour chaque caller : 3 = le 1er, le 4e, le 7e… 1 = tous.
+# Le compte est gardé dans la mémoire du bot : un redémarrage ne le remet pas à zéro.
+every = 3
+# Nom affiché comme auteur des messages dans le salon (80 caractères au plus ; Discord refuse
+# les noms qui contiennent « discord »).
+username = "Zig"
+# Image de profil affichée à côté de ce nom : l'adresse https d'une image. Vide : celle du webhook.
+avatar_url = ""
+# Dernière ligne ajoutée à chaque message, par exemple le lien du bot Telegram. Vide : aucune.
+footer = ""
+
 # Comptes toujours suivis, quelle que soit leur réussite (facultatif). Retire les "#"
 # pour en ajouter un ; wallet est l'adresse du profil pump.fun.
 # [[accounts]]

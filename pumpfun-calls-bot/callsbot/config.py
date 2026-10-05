@@ -1,6 +1,6 @@
 """
 Réglages : config.toml pour ce qui se partage (sélection des callers, alertes, liens),
-.env pour ce qui ne se partage pas (token du bot Telegram, channel).
+.env pour ce qui ne se partage pas (token du bot Telegram, channel, webhook Discord).
 """
 
 from __future__ import annotations
@@ -121,12 +121,35 @@ class Extension:
     min_followers: int = 1000
 
 
+# Adresse d'un webhook Discord (les deux domaines existent). Le secret est dans l'adresse.
+WEBHOOK_RE = re.compile(r"^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")
+
+
+@dataclass
+class Discord:
+    """Vitrine sur Discord : une partie des calls de quelques callers est recopiée dans un salon."""
+
+    enabled: bool = False
+    # Callers recopiés : nom pump.fun (sans tenir compte des majuscules) ou adresse de wallet.
+    # Seuls leurs calls relayés sur Telegram comptent : un caller sorti de la liste n'est plus recopié.
+    callers: list[str] = field(default_factory=list)
+    # Un call sur combien est recopié, par caller (3 : le 1er, le 4e, le 7e…). 1 : tous.
+    every: int = 3
+    # Nom affiché comme auteur des messages dans le salon (celui du webhook), 80 caractères au plus
+    username: str = "Pump Radar"
+    # Image de profil affichée à côté de ce nom (adresse https d'une image). Vide : celle du webhook.
+    avatar_url: str = ""
+    # Dernière ligne ajoutée à chaque message (texte libre, mise en forme Discord). Vide : aucune.
+    footer: str = ""
+
+
 @dataclass
 class Config:
     accounts: list[Account] = field(default_factory=list)  # toujours suivis, quelle que soit leur réussite
     selection: Selection = field(default_factory=Selection)
     alerts: Alerts = field(default_factory=Alerts)
     extension: Extension = field(default_factory=Extension)
+    discord: Discord = field(default_factory=Discord)
     interval_s: float = 7.5
     # Temps maximal accordé à la fiche du token (Jupiter / DexScreener) avant d'envoyer le call :
     # passé ce délai le call part sans la fiche, plutôt que d'attendre. En temps normal elle répond en 0,1 s.
@@ -139,12 +162,19 @@ class Config:
     links: list[Link] = field(default_factory=lambda: [Link(*pair) for pair in DEFAULT_LINKS])
     telegram_token: str = ""
     telegram_chat_id: str = ""
+    # Adresse du webhook Discord (.env, DISCORD_WEBHOOK_URL) : un secret, comme le token Telegram
+    discord_webhook_url: str = ""
     db_path: Path = ROOT / "data" / "callers.db"
     log_path: Path = ROOT / "data" / "bot.log"
 
     @property
     def telegram_ready(self) -> bool:
         return bool(self.telegram_token and self.telegram_chat_id)
+
+    @property
+    def discord_ready(self) -> bool:
+        """La copie vers Discord est activée et son webhook est renseigné."""
+        return bool(self.discord.enabled and self.discord_webhook_url)
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -258,6 +288,35 @@ def _extension(table: dict) -> Extension:
     )
 
 
+def _discord(table: dict) -> Discord:
+    callers = table.get("callers", [])
+    if not isinstance(callers, list) or any(not isinstance(c, str) or not c.strip() for c in callers):
+        raise ConfigError('[discord] callers doit être une liste de noms de callers, par exemple ["ely"]')
+    enabled = _flag(table, "enabled", False, "discord")
+    if enabled and not callers:
+        raise ConfigError('[discord] callers est vide : indique au moins un caller, par exemple ["ely"]')
+    texts = {}
+    for key, default in (("username", "Pump Radar"), ("avatar_url", ""), ("footer", "")):
+        value = table.get(key, default)
+        if not isinstance(value, str):
+            raise ConfigError(f"[discord] {key} doit être un texte entre guillemets")
+        texts[key] = value.strip()
+    # Limites de Discord : nom de 1 à 80 caractères, sans « discord » ni « clyde » dedans (refusés)
+    name = texts["username"]
+    if not 1 <= len(name) <= 80 or any(word in name.lower() for word in ("discord", "clyde")):
+        raise ConfigError('[discord] username doit faire 1 à 80 caractères, sans « discord » ni « clyde »')
+    if texts["avatar_url"] and not texts["avatar_url"].startswith("https://"):
+        raise ConfigError("[discord] avatar_url doit être l'adresse https d'une image, ou rester vide")
+    if len(texts["footer"]) > 300:
+        raise ConfigError("[discord] footer doit faire 300 caractères au plus")
+    return Discord(
+        enabled=enabled,
+        callers=[c.strip() for c in callers],
+        every=int(_number(table, "every", 3, 1, "discord", 100)),
+        **texts,
+    )
+
+
 def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     accounts = _accounts(raw)
     selection = _selection(raw.get("selection") or {})
@@ -268,6 +327,14 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
 
     polling = raw.get("polling") or {}
     message = raw.get("message") or {}
+
+    webhook = env.get("DISCORD_WEBHOOK_URL", "").strip()
+    if webhook and not WEBHOOK_RE.match(webhook):
+        # L'adresse n'est pas répétée dans l'erreur : elle contient le secret du webhook
+        raise ConfigError(
+            "DISCORD_WEBHOOK_URL (.env) n'est pas l'adresse d'un webhook Discord"
+            " (attendu : https://discord.com/api/webhooks/…)"
+        )
 
     links = [Link(*pair) for pair in DEFAULT_LINKS]
     if "links" in message:
@@ -283,6 +350,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         selection=selection,
         alerts=_alerts(raw.get("alerts") or {}),
         extension=_extension(raw.get("extension") or {}),
+        discord=_discord(raw.get("discord") or {}),
         interval_s=_number(polling, "interval_s", 7.5, MIN_INTERVAL_S, "polling"),
         lookup_timeout_s=_number(polling, "lookup_timeout_s", 2.0, 0.5, "polling", 15.0),
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
@@ -292,6 +360,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         links=links,
         telegram_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),
+        discord_webhook_url=webhook,
         db_path=root / "data" / "callers.db",
         log_path=root / "data" / "bot.log",
     )
@@ -308,7 +377,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     root = config_path.resolve().parent
     # Les variables d'environnement passent devant le fichier .env
     env = read_env_file(root / ".env")
-    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "DISCORD_WEBHOOK_URL"):
         if os.environ.get(key):
             env[key] = os.environ[key]
     return parse_config(raw, env, root)

@@ -23,6 +23,7 @@ import aiohttp
 
 from callsbot.bot import Bot
 from callsbot.config import Config, ConfigError, load_config
+from callsbot.discord import Discord, Mirror
 from callsbot.inbox import Inbox, start_inbox
 from callsbot.log import setup_logging
 from callsbot.message import format_call, format_milestone, rule_text
@@ -79,6 +80,26 @@ def card_maker(session, video: bool = False):
         else:
             log.warning("ffmpeg n'est pas installé : alertes avec l'image, sans vidéo. Pour l'installer : %s", INSTALL)
     return CardMaker(MarketData(session), film=film)
+
+
+def discord_mirror(cfg: Config, session, store, dry: bool):
+    """
+    La copie d'une partie des calls vers Discord, ou None si elle n'est pas réglée.
+    Rien ne part sur Discord en mode console ou sans Telegram : la copie suit les calls vraiment relayés.
+    """
+    if not cfg.discord.enabled:
+        return None
+    if not cfg.discord_webhook_url:
+        log.warning("[discord] est activé mais DISCORD_WEBHOOK_URL est vide dans .env : rien ne part sur Discord")
+        return None
+    if dry:
+        log.info("Discord : rien n'est envoyé tant que les calls ne partent pas sur Telegram")
+        return None
+    rule = cfg.discord
+    log.info(
+        "Discord : 1 call sur %d de %s recopié sous le nom « %s »", rule.every, ", ".join(rule.callers), rule.username
+    )
+    return Mirror(rule, Discord(session, cfg.discord_webhook_url, rule.username, rule.avatar_url), store, cfg.links)
 
 
 async def preview_card(cfg: Config, video: bool = False) -> int:
@@ -169,8 +190,10 @@ async def run_bot(cfg: Config, console: bool) -> int:
             if cfg.extension.enabled:
                 inbox = await start_inbox(Inbox(cfg, tokens, sender, store, dry=dry))
             cards = card_maker(session, cfg.alerts.video) if cfg.alerts.image_from else None
+            mirror = discord_mirror(cfg, session, store, dry)
             bot = Bot(
-                cfg, PumpFun(session, cfg.interval_s), tokens, Prices(session), sender, store, dry=dry, cards=cards
+                cfg, PumpFun(session, cfg.interval_s), tokens, Prices(session), sender, store, dry=dry, cards=cards,
+                mirror=mirror,
             )
             await bot.run()
         finally:

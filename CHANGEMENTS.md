@@ -22,6 +22,63 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-05 : `pumpfun-calls-bot` : une partie des calls d'un caller recopiée dans un salon Discord (option)
+
+- **Branche :** `zig/discord-signaux`, posée sur `zig/video-paliers` (pull request à ouvrir : https://github.com/OffNorth/pump-radar-bots/pull/new/zig/discord-signaux).
+- **Auteur :** zig, avec Claude.
+- **État :** sur la branche, pas encore fusionné. **Désactivé par défaut** (`[discord] enabled = false`) : sans y toucher, le bot se comporte comme avant.
+
+### Pourquoi
+Le serveur Discord « VIVE LES SOL » sert de vitrine au channel Telegram payant. Un salon de signaux gratuits y était prévu, mais vide :
+il fallait y poster des calls à la main. Le bot peut le remplir seul avec une petite partie de ce qu'il relaie déjà.
+
+### Ce qui change
+Avec `[discord] enabled = true` et un webhook Discord dans `.env`, **un call sur `every` (3) de chaque caller de `callers` (`["ely"]`)**
+est recopié dans le salon du webhook, juste après son envoi sur Telegram : le 1er, le 4e, le 7e… de ce caller.
+
+- **Le message Discord ne nomme pas le caller** et ne reprend pas sa thèse : symbole et nom du token, adresse, market cap au call,
+  liens de `[message] links`, puis la ligne libre `footer`. Peu de mots, pour les francophones comme les anglophones.
+- **Il est affiché sous le nom `username`** (« Zig » dans `config.toml`) : c'est le nom du webhook, pas un message envoyé depuis le
+  compte Discord de quelqu'un. Discord y ajoute l'étiquette « APP ».
+- **Seuls les calls vraiment partis sur Telegram comptent.** Si le caller sort de la liste des bons callers, plus rien n'est recopié.
+- **Le compte « 1 sur 3 » est gardé dans la mémoire du bot** (table `meta`, clé `discord_count:<identifiant du caller>`) : un
+  redémarrage ne le remet pas à zéro.
+- **Discord ne peut pas gêner Telegram** : la copie part après l'envoi Telegram, avec 4 secondes au plus. Si Discord refuse ou ne
+  répond pas, c'est écrit dans le journal, le call n'est pas retenté là-bas, et le relais continue.
+- Les alertes de paliers (x2, x5…) et la liste des callers **ne partent pas** sur Discord.
+
+Fichiers : `callsbot/discord.py` (nouveau), `callsbot/config.py`, `callsbot/bot.py`, `run.py`, `config.toml`, `.env.example`, `tests/test_discord.py` (nouveau).
+
+### Comment l'activer
+1. Sur Discord : clic droit sur le salon (par exemple `free-signals`) > **Modifier le salon** > **Intégrations** > **Webhooks** >
+   **Nouveau webhook** > **Copier l'URL du webhook**.
+2. Dans `pumpfun-calls-bot/.env`, ajoute une ligne `DISCORD_WEBHOOK_URL=` suivie de l'adresse copiée. **C'est un secret** (qui a
+   l'adresse peut écrire dans le salon) : jamais dans `config.toml`, jamais dans Git, jamais dans un message.
+3. Dans `config.toml`, section `[discord]` : `enabled = true`. Règle `callers`, `every`, `username`, `avatar_url`, `footer` si besoin.
+4. Relance le bot. La console dit « Discord : 1 call sur 3 de ely recopié sous le nom « Zig » ».
+
+### Comment l'annuler
+`enabled = false` dans `[discord]`, puis relance le bot. Pour couper tout de suite sans toucher au bot : supprime le webhook dans Discord.
+
+### À surveiller
+- **Le caller est reconnu par son nom pump.fun** (sans tenir compte des majuscules) ou par son wallet. Un nom peut changer : si plus rien
+  n'arrive sur Discord alors que ses calls partent sur Telegram, mets son adresse de wallet dans `callers` à la place du nom.
+- **Ces calls arrivent sur Discord sans retard**, en même temps que sur Telegram. Un tiers des calls d'ely est donc offert à tout le
+  serveur : c'est voulu (vitrine), mais c'est à garder en tête pour la valeur de l'abonnement. Il n'y a pas de réglage de retard.
+- **Le salon affiche les calls sous le nom de zig, pas sous celui du caller.** Le message ne dit pas qui a trouvé le token ; à chacun
+  de juger si ça lui convient avant d'activer.
+- Si « non recopié sur Discord : webhook refusé ou supprimé » apparaît dans la console, le webhook a été supprimé : refais l'étape 1.
+
+### Ce qui a été vérifié, et ce qui ne l'a pas été
+- **Vérifié :** 18 tests nouveaux (`tests/test_discord.py`) avec un faux salon Discord : un call sur trois, compte gardé après redémarrage,
+  caller reconnu par nom ou wallet, autres callers ignorés, panne de Discord sans effet sur Telegram, call non parti sur Telegram ni
+  recopié ni compté, erreurs qui ne montrent jamais l'adresse du webhook, réglages invalides refusés. Les deux suites complètes
+  passent (183 tests pour `pumpfun-calls-bot`, 59 pour `abo-bot`). Aperçu du message fabriqué avec un vrai call d'ely de la mémoire du bot.
+- **Pas vérifié :** aucun envoi réel à Discord. Le webhook n'existe pas encore, donc ni l'affichage dans le salon, ni le nom « Zig »,
+  ni l'absence d'aperçus de liens n'ont été vus en vrai. À regarder au premier call recopié.
+
+---
+
 ## 2026-10-05 : `pumpfun-calls-bot` : une vidéo à la place de l'image aux gros paliers (option)
 
 - **Branche :** `zig/video-paliers` (pull request à ouvrir : https://github.com/OffNorth/pump-radar-bots/pull/new/zig/video-paliers).

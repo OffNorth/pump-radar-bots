@@ -22,6 +22,7 @@ import time
 from collections import deque
 
 from .config import Config
+from .discord import DiscordError
 from .message import format_call, format_change, format_milestone, format_selection, x2_time_text
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
@@ -47,9 +48,10 @@ FEED_PER_STATS = 2
 class Bot:
     def __init__(
         self, cfg: Config, pump, tokens, prices, sender, store: Store, dry: bool = False, clock=time.time,
-        cards=None,
+        cards=None, mirror=None,
     ):
         self.cards = cards  # fabrique des images et vidéos de calls (None : alertes en texte seulement)
+        self.mirror = mirror  # copie d'une partie des calls vers Discord (None : rien ne part sur Discord)
         self.cfg = cfg
         self.pump = pump
         self.tokens = tokens
@@ -196,6 +198,21 @@ class Bot:
         message_id = await self.sender.send(text)
         self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
 
+    async def copy_to_discord(self, callout: Callout, caller: str, token):
+        """
+        Recopie le call sur Discord si c'est le tour de ce caller ([discord] dans config.toml).
+        Après l'envoi Telegram, jamais avant, et sans jamais le gêner : un échec de Discord est
+        signalé dans le journal, le call n'est pas retenté là-bas et le relais continue.
+        """
+        if self.mirror is None:
+            return
+        try:
+            await self.mirror.offer(callout, caller, token)
+        except DiscordError as e:
+            self._warn(f"Call sur {callout.mint} non recopié sur Discord : {e}")
+        except Exception:
+            log.exception("Erreur inattendue pendant la copie vers Discord")
+
     async def poll_feed(self) -> int:
         """Relève les nouveaux calls du site et relaie ceux des callers suivis. Renvoie le nombre relayé."""
         head = float(self.store.get("feed_head") or 0)
@@ -256,6 +273,7 @@ class Bot:
             sent += 1
             self.sent += 1
             log.info("%s : call sur %s envoyé %.0f s après sa publication", caller, callout.mint, age)
+            await self.copy_to_discord(callout, caller, tokens.get(callout.id))
         return sent
 
     # --- paliers atteints --------------------------------------------------------------
