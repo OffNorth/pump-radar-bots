@@ -105,6 +105,21 @@ mieux monté de la mémoire du bot ; rien n'est envoyé.
 - Pour y mettre une mascotte, dépose `assets/mascotte.png` (fond transparent) : elle
   occupe le coin en bas à droite à la place du logo.
 
+**En vidéo plutôt qu'en image** (`video = true` dans `[alerts]`, désactivé par défaut) :
+la même image, animée pendant 7 secondes. Le graphique part du call, les bougies se tracent
+jusqu'au palier pendant que la market cap et le gain défilent, puis l'image finale reste.
+Telegram la lit seul et en boucle, sans son. Double-clic sur `video.bat` pour un aperçu ;
+rien n'est envoyé.
+
+- Le gain qui défile suit les vraies bougies : si le prix est passé sous celui du call
+  avant de monter, la vidéo le montre (en rouge), elle n'invente pas une montée régulière.
+- Elle demande le paquet `imageio-ffmpeg` (30 Mo), qui apporte ffmpeg. Sur une installation
+  d'avant le 5 octobre 2026 : `venv\Scripts\python.exe -m pip install -r requirements.txt`.
+  Sans lui, le bot le dit au lancement et garde l'image.
+- Elle retarde l'alerte de 5 à 7 secondes de plus que l'image (le temps de la dessiner).
+  Si elle échoue ou si Telegram la refuse, l'alerte part avec l'image ; sans image, en texte.
+- Sa durée et sa cadence se règlent en tête de `callsbot/video.py`.
+
 Un changement dans la liste :
 
 ```
@@ -227,6 +242,7 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `track_hours` | Durée de suivi d'un call après sa publication (72) |
 | | `check_s` | Délai entre deux relevés de prix (30, qui est aussi le minimum) |
 | | `image_from` | Palier à partir duquel l'alerte part avec l'image du call (5 ; 0 : jamais) |
+| | `video` | `true` : une vidéo de 7 secondes à la place de l'image, à partir du même palier (`false`). Demande le paquet `imageio-ffmpeg` |
 | `[polling]` | `interval_s` | Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls (7,5 ; au moins 7,5). Un call est vu en moyenne après la moitié de ce délai |
 | | `lookup_timeout_s` | Temps maximal accordé à la fiche du token avant d'envoyer le call (2). Passé ce délai, le call part sans la fiche |
 | | `max_age_min` | Âge au-delà duquel un call n'est plus envoyé (30) |
@@ -286,6 +302,7 @@ pumpfun-calls-bot/
 ├── callers.bat        # affiche la liste actuelle des bons callers
 ├── channels.bat       # donne l'identifiant d'un channel privé
 ├── image.bat          # aperçu de l'image envoyée aux gros paliers (rien n'est envoyé)
+├── video.bat          # aperçu de la vidéo envoyée aux gros paliers si [alerts] video (rien n'est envoyé)
 ├── run.py             # point d'entrée
 ├── config.toml        # sélection, alertes, cadence, liens
 ├── .env               # token du bot et channel (jamais partagé)
@@ -296,7 +313,8 @@ pumpfun-calls-bot/
 │   ├── prices.py      # prix actuels des tokens suivis (DexScreener, Jupiter)
 │   ├── tokens.py      # fiche du token d'un call (Jupiter, DexScreener en secours)
 │   ├── market.py      # nom, logo et bougies d'un token (GeckoTerminal), pour l'image d'un call
-│   ├── card.py        # dessin de l'image d'un call (Pillow)
+│   ├── card.py        # dessin de l'image d'un call (Pillow), à chaque instant de la vidéo
+│   ├── video.py       # déroulé de la vidéo d'un call et fabrication du MP4 (ffmpeg)
 │   ├── message.py     # mise en forme des messages
 │   ├── telegram.py    # envoi, et traduction des erreurs de Telegram
 │   ├── inbox.py       # réception locale des tokens envoyés par l'extension Chrome

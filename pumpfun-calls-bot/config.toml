@@ -46,6 +46,14 @@ check_s = 30
 # graphique depuis le call, gain. 0 : jamais d'image. Pour y mettre ta mascotte, dépose
 # un fichier assets/mascotte.png (fond transparent) : elle prend le coin en bas à droite.
 image_from = 5
+# true : à la place de l'image, l'alerte part avec une vidéo de 7 secondes où le graphique se
+# trace du call jusqu'au palier pendant que le gain défile, puis l'image reste. Telegram la lit
+# seul et en boucle, sans son. Elle retarde l'alerte de 5 à 7 secondes (le temps de la
+# fabriquer) et demande le paquet imageio-ffmpeg :
+#   venv\Scripts\python.exe -m pip install -r requirements.txt
+# Sans ce paquet, ou si la vidéo échoue, l'alerte part avec l'image. false : toujours l'image.
+# Sans effet si image_from vaut 0. Aperçu sans rien envoyer : double-clic sur video.bat.
+video = false
 
 # Extension Chrome « Calls Scanner » (dossier extension) : elle lit la page J7Tracker ouverte
 # dans ton navigateur. Le bot relaie les messages des comptes de la liste ci-dessous, et

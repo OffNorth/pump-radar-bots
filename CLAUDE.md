@@ -59,7 +59,8 @@ d'abonnement. Si une demande implique une clé privée, une seed phrase ou un en
 ### Fichiers
 ```
 run.py              point d'entrée. Options : --test (envoie le call le plus récent), --callers (liste des bons callers),
-                    --channels (identifiants des channels vus par le bot), --card (aperçu de l'image), --console (affiche sans envoyer)
+                    --channels (identifiants des channels vus par le bot), --card (aperçu de l'image), --video (aperçu de la vidéo),
+                    --console (affiche sans envoyer)
 callsbot/bot.py     le cœur : boucles pump_loop (flux + sélection) et milestone_loop (paliers), publication des calls
 callsbot/pumpfun.py client de l'API publique de pump.fun (flux des calls, classement, statistiques d'un caller)
 callsbot/selection.py  judge() : la règle qui dit si un caller est « bon »
@@ -67,6 +68,7 @@ callsbot/store.py   mémoire SQLite (data/callers.db) : calls, callers, meta, si
 callsbot/tokens.py  fiche du token (Jupiter puis DexScreener) : nom, mcap, liquidité, détenteurs
 callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, Jupiter en secours)
 callsbot/market.py + card.py  bougies GeckoTerminal et image envoyée aux gros paliers (Pillow)
+callsbot/video.py   la même image en vidéo de 7 s (option [alerts] video) : déroulé et fabrication du MP4 avec ffmpeg
 callsbot/inbox.py   petit serveur local (127.0.0.1:8790) qui reçoit ce que lit l'extension Chrome
 callsbot/message.py textes Telegram (HTML) ; telegram.py envoi ; config.py réglages ; log.py journal
 extension/          extension Chrome (scanner.js, content.js, background.js, popup) — port 8790 fixe, réglée sur la structure de J7 du 3 octobre 2026
@@ -84,6 +86,17 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
 4. Le message d'un call porte, sous le nom du caller, le **temps habituel pour faire x2** (`x2_time_text` : médiane des calls relayés montés à x2,
    colonne `calls.x2_ts` ; celle de tous les callers tant que ce caller en a moins de 3). C'est une médiane **exprès** : la moyenne est tirée par quelques
    x2 tardifs (98 min contre 8 min mesurés). Ne pas la remplacer par la moyenne sans en parler.
+
+### Image et vidéo des gros paliers (`[alerts] image_from`, `video`)
+À partir de `image_from` (×5), l'alerte part avec une image du call (`card.py`). Avec `video = true` (**désactivé par défaut**), elle part avec une
+vidéo MP4 de 7 s envoyée comme « animation » Telegram (lecture seule, en boucle, sans son) : le graphique se trace du call au palier pendant que le
+gain défile, puis l'image finale reste. Une `Scene` (`card.py`) dessine l'image à un instant (`Moment`) ; `video.py` enchaîne les instants et les confie
+à ffmpeg (paquet `imageio-ffmpeg`). Repli en chaîne : vidéo impossible ou refusée → image ; image impossible ou refusée → texte.
+- **Le gain qui défile suit les vraies bougies** (`trace`), baisses comprises (en rouge sous le prix du call). Ne pas le remplacer par une montée
+  régulière : ce serait une fausse information (règle 5).
+- **L'image fixe ne doit pas changer** quand on touche à la vidéo : elle est le dernier instant de la scène. Vérifié au pixel près le 5 octobre 2026.
+- Le dessin se fait sur **un seul fil d'exécution, exprès** : en parallèle on gagnerait 2 s, mais Pillow et FreeType n'y sont pas garantis sûrs,
+  et un plantage arrêterait le bot.
 
 ### Sélection des bons callers (`[selection]`, toutes les `refresh_hours` h)
 1. Lire le classement public (`/payouts/leaderboard`, 7 jours) : les `top` premiers (100 par défaut, 200 au plus). **Le classement est trié par
@@ -162,6 +175,9 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   Le délai d'envoi Telegram **n'a pas été mesuré**.
 - **Prix des paliers** : DexScreener se rafraîchit toutes les 30 s, donc relever plus vite (`check_s` < 30) ne sert à rien.
 - **GeckoTerminal** (images) bloque au-delà de ~6 requêtes en 10 s : les requêtes sont espacées (`PAUSE_S`).
+- **Vidéo des gros paliers** (mesuré le 5 octobre 2026, PC de zig, bot en marche) : 5 à 7 s de fabrication en plus de l'image (71 images dessinées,
+  0,06 s chacune), fichier de 250 à 300 Ko. Pendant ce temps le relais des calls continue (le dessin tourne à part), mais les alertes de paliers
+  suivantes attendent. L'envoi et l'affichage dans Telegram **n'ont pas été essayés en vrai**.
 - **Horloge du PC** : l'âge d'un call est compté à l'heure de pump.fun (en-tête `Date` de chaque réponse), pas à celle du PC, qui peut être décalée.
 - Le flux ne contient que les calls dont l'auteur **détient le token** (un call sans position n'est pas vu). Solana uniquement.
 - L'API de pump.fun est **non documentée** : son format peut changer sans prévenir (le code dit « le format a peut-être changé » dans ses erreurs).
@@ -204,8 +220,9 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **2026-10-04** : `CLAUDE.md`, `CHANGEMENTS.md` et `GUIDE-FUSION.md` créés. Quatre pull requests proposées : contexte partagé, essai avec dépôt (`abo-bot`),
   sélection des callers plus fiable (100 callers, seuil 60 %, régularité 30 jours), relais plus rapide (7,5 s, flux prioritaire, fiches parallèles). Raisons et
   réglages d'annulation dans `CHANGEMENTS.md`.
+- **2026-10-05** : vidéo à la place de l'image aux gros paliers, en option (`[alerts] video`, désactivée par défaut), branche `zig/video-paliers`.
 - **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
-  toutes les 30 s).
-- **Idées non faites** : mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
+  toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises.
+- **Idées non faites** : essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

@@ -97,6 +97,9 @@ class Alerts:
     check_s: float = 30.0
     # À partir de ce palier, l'alerte part avec l'image du call (0 : jamais d'image)
     image_from: float = 5.0
+    # À la place de l'image, une vidéo de 7 secondes où le graphique se trace du call au palier.
+    # Demande ffmpeg (paquet imageio-ffmpeg) et retarde l'alerte de 5 à 7 secondes.
+    video: bool = False
 
 
 @dataclass
@@ -231,6 +234,7 @@ def _alerts(table: dict) -> Alerts:
         track_hours=_number(table, "track_hours", 72.0, 1.0, "alerts"),
         check_s=_number(table, "check_s", 30.0, 30.0, "alerts"),
         image_from=_number(table, "image_from", 5.0, 0.0, "alerts"),
+        video=_flag(table, "video", False, "alerts"),
     )
 
 

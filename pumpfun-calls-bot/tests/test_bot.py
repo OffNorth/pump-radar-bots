@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from callsbot.bot import SAFE_INTERVAL_S, Bot
@@ -82,6 +83,8 @@ class FakeSender:
         self.error: SendError | None = None
         self.photos: list[bytes] = []
         self.photo_error: SendError | None = None
+        self.videos: list[tuple[bytes, bytes | None]] = []  # (vidéo, vignette)
+        self.video_error: SendError | None = None
         self.to_admins: list[str] = []
         self.admins_reached = 1
 
@@ -104,15 +107,31 @@ class FakeSender:
         self.photos.append(photo)
         return await self.send(caption, reply_to)
 
+    async def send_video(self, video, caption, reply_to=None, thumbnail=None, duration_s=0.0, size=0):
+        if self.video_error:
+            raise self.video_error
+        self.videos.append((video, thumbnail))
+        return await self.send(caption, reply_to)
+
 
 class FakeCards:
-    def __init__(self, image: bytes | None = b"PNG"):
-        self.image = image
-        self.built: list[tuple[str, float]] = []
+    """image=None : image impossible à faire. video : ce que donne la fabrication de la vidéo, si on la demande."""
 
-    async def build(self, call, milestone, multiple, now):
+    def __init__(self, image: bytes | None = b"PNG", video: bytes | None = None):
+        self.image = image
+        self.video = video
+        self.built: list[tuple[str, float]] = []
+        self.asked_video: list[bool] = []
+
+    async def build(self, call, milestone, multiple, now, video=False):
         self.built.append((call.mint, milestone))
-        return self.image
+        self.asked_video.append(video)
+        if self.image is None:
+            return None
+        clip = self.video if video else None
+        return SimpleNamespace(
+            image=self.image, video=clip, thumbnail=b"JPG" if clip else None, duration_s=6.8 if clip else 0.0, size=1200
+        )
 
 
 class BotCase(unittest.IsolatedAsyncioTestCase):
@@ -623,6 +642,52 @@ class MilestoneTest(BotCase):
         self.assertEqual(len(self.sender.photos), 1)
         self.assertIn("×5 atteint", self.sender.sent[-1])  # le texte de l'alerte sert de légende
         self.assertEqual(self.sender.replies[-1], self.call_message_id)
+        # La vidéo est un choix ([alerts] video) : sans lui, elle n'est ni demandée ni envoyée
+        self.assertEqual((self.bot.cards.asked_video, self.sender.videos), ([False], []))
+
+    async def test_video_replaces_the_image_when_enabled(self):
+        self.cfg.alerts.video = True
+        self.bot.cards = FakeCards(video=b"MP4")
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0025}
+        await self.bot.check_milestones()
+        self.assertEqual((len(self.sender.sent), self.bot.cards.built), (1, []))  # x2 : toujours en texte
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual(self.bot.cards.asked_video, [True])
+        self.assertEqual((self.sender.videos, self.sender.photos), ([(b"MP4", b"JPG")], []))  # avec sa vignette
+        self.assertIn("×5 atteint", self.sender.sent[-1])
+        self.assertEqual((len(self.sender.sent), self.sender.replies[-1]), (2, self.call_message_id))  # un seul message
+
+    async def test_alert_goes_with_the_image_when_video_fails(self):
+        self.cfg.alerts.video = True
+        self.bot.cards = FakeCards(video=None)  # ffmpeg absent ou en échec : il reste l'image
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual((self.sender.videos, self.sender.photos), ([], [b"PNG"]))
+
+    async def test_alert_goes_with_the_image_when_video_is_refused(self):
+        self.cfg.alerts.video = True
+        self.bot.cards = FakeCards(video=b"MP4")
+        await self.relayed()
+        self.sender.video_error = SendError("Telegram a refusé le message", permanent=True)
+        self.prices.values = {"MintA111pump": 0.0055}
+        with self.assertLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual((self.sender.videos, self.sender.photos), ([], [b"PNG"]))
+        self.assertEqual(len(self.sender.sent), 1)  # une seule alerte, pas une par essai
+        self.assertEqual(await self.bot.check_milestones(), 0)
+
+    async def test_alert_goes_as_text_when_video_and_photo_are_refused(self):
+        self.cfg.alerts.video = True
+        self.bot.cards = FakeCards(video=b"MP4")
+        await self.relayed()
+        self.sender.video_error = self.sender.photo_error = SendError("Telegram a refusé le message", permanent=True)
+        self.prices.values = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertEqual((self.sender.videos, self.sender.photos), ([], []))
+        self.assertIn("×5 atteint", self.sender.sent[-1])
 
     async def test_no_image_when_disabled(self):
         self.cfg.alerts.image_from = 0

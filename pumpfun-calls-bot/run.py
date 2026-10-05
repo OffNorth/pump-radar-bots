@@ -8,6 +8,7 @@ Usage :
     python run.py --callers    affiche la liste actuelle des bons callers
     python run.py --channels   liste les channels où le bot Telegram a vu passer un message
     python run.py --card       fabrique un aperçu de l'image envoyée aux gros paliers, sans l'envoyer
+    python run.py --video      fabrique un aperçu de la vidéo envoyée aux gros paliers, sans l'envoyer
     python run.py --console    affiche les messages dans la console au lieu de les envoyer
 """
 
@@ -55,29 +56,50 @@ def acquire_lock(path):
     return handle
 
 
-def card_maker(session):
-    """La fabrique d'images de calls, ou None si Pillow manque : les alertes partent alors en texte."""
+INSTALL = "venv\\Scripts\\python.exe -m pip install -r requirements.txt"
+
+
+def card_maker(session, video: bool = False):
+    """
+    La fabrique d'images de calls, ou None si Pillow manque : les alertes partent alors en texte.
+    video : elle fabrique aussi les vidéos, si ffmpeg est là ; sinon les alertes gardent l'image.
+    """
     try:
         from callsbot.card import CardMaker
+        from callsbot.video import Film, find_ffmpeg
     except ImportError:
-        log.warning(
-            "Pillow n'est pas installé : alertes sans image. Pour l'installer :"
-            " venv\\Scripts\\python.exe -m pip install -r requirements.txt"
-        )
+        log.warning("Pillow n'est pas installé : alertes sans image. Pour l'installer : %s", INSTALL)
         return None
-    return CardMaker(MarketData(session))
+    film = None
+    if video:
+        ffmpeg = find_ffmpeg()
+        if ffmpeg:
+            film = Film(ffmpeg)
+            log.info("Alertes des gros paliers en vidéo (%.1f s, ffmpeg trouvé)", film.duration_s)
+        else:
+            log.warning("ffmpeg n'est pas installé : alertes avec l'image, sans vidéo. Pour l'installer : %s", INSTALL)
+    return CardMaker(MarketData(session), film=film)
 
 
-async def preview_card(cfg: Config) -> int:
+async def preview_card(cfg: Config, video: bool = False) -> int:
     """
     Fabrique l'image du call relayé qui est monté le plus haut, telle qu'elle serait partie
     à son sommet, et l'ouvre. Rien n'est envoyé ni noté dans la mémoire du bot.
+    video : fabrique et ouvre la vidéo du même call à la place.
     """
     try:
-        from callsbot.card import MASCOT, card_data, render
+        from callsbot.card import MASCOT, Scene, card_data
+        from callsbot.video import Film, VideoError, find_ffmpeg
     except ImportError:
-        print("Pillow n'est pas installé : venv\\Scripts\\python.exe -m pip install -r requirements.txt")
+        print(f"Pillow n'est pas installé : {INSTALL}")
         return 1
+    film = None
+    if video:
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            print(f"ffmpeg n'est pas installé : {INSTALL}")
+            return 1
+        film = Film(ffmpeg)
     if not cfg.db_path.exists():
         print("Le bot n'a pas encore tourné : aucun call à dessiner.")
         return 1
@@ -104,8 +126,18 @@ async def preview_card(cfg: Config) -> int:
             market.candles = [k for k in market.candles if k.ts <= top.ts]
             multiple, now = top.high / call.price_usd, min(top.ts + market.candle_s, now)
     reached = max((m for m in cfg.alerts.multiples if m <= multiple), default=cfg.alerts.multiples[0])
-    image = await asyncio.to_thread(render, card_data(call, reached, multiple, now, market), MASCOT)
-    path = save_card(image, "apercu")
+    data = card_data(call, reached, multiple, now, market)
+    started = time.perf_counter()
+    if film is None:
+        path = save_card(await asyncio.to_thread(lambda: Scene(data, MASCOT).png()), "apercu")
+    else:
+        try:
+            clip = await asyncio.to_thread(lambda: film.shoot(Scene(data, MASCOT, film.moments)))
+        except VideoError as e:
+            print(f"Vidéo impossible : {e}")
+            return 1
+        path = save_card(clip, "apercu", ".mp4")
+        print(f"Vidéo de {film.duration_s:.1f} s, {len(clip) / 1024:.0f} Ko, fabriquée en {time.perf_counter() - started:.1f} s")
     print(f"Aperçu : call de {call.caller} sur ${call.symbol} (×{multiple:.2f}), {len(market.candles)} bougies\n{path}")
     if sys.platform == "win32":
         os.startfile(path)
@@ -136,7 +168,7 @@ async def run_bot(cfg: Config, console: bool) -> int:
         try:
             if cfg.extension.enabled:
                 inbox = await start_inbox(Inbox(cfg, tokens, sender, store, dry=dry))
-            cards = card_maker(session) if cfg.alerts.image_from else None
+            cards = card_maker(session, cfg.alerts.video) if cfg.alerts.image_from else None
             bot = Bot(
                 cfg, PumpFun(session, cfg.interval_s), tokens, Prices(session), sender, store, dry=dry, cards=cards
             )
@@ -239,6 +271,7 @@ def main() -> int:
     parser.add_argument("--callers", action="store_true", help="affiche la liste actuelle des bons callers")
     parser.add_argument("--channels", action="store_true", help="liste les channels vus par le bot Telegram")
     parser.add_argument("--card", action="store_true", help="fabrique un aperçu de l'image d'un call, sans l'envoyer")
+    parser.add_argument("--video", action="store_true", help="fabrique un aperçu de la vidéo d'un call, sans l'envoyer")
     parser.add_argument("--console", action="store_true", help="affiche les messages au lieu de les envoyer")
     args = parser.parse_args()
 
@@ -258,8 +291,8 @@ def main() -> int:
             return show_callers(cfg)
         if args.channels:
             return asyncio.run(list_channels(cfg))
-        if args.card:
-            return asyncio.run(preview_card(cfg))
+        if args.card or args.video:
+            return asyncio.run(preview_card(cfg, video=args.video))
 
         lock = acquire_lock(cfg.db_path.with_name("bot.lock"))
         if lock is None:

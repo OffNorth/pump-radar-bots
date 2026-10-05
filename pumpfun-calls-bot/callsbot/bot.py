@@ -49,7 +49,7 @@ class Bot:
         self, cfg: Config, pump, tokens, prices, sender, store: Store, dry: bool = False, clock=time.time,
         cards=None,
     ):
-        self.cards = cards  # fabrique des images de calls (None : alertes en texte seulement)
+        self.cards = cards  # fabrique des images et vidéos de calls (None : alertes en texte seulement)
         self.cfg = cfg
         self.pump = pump
         self.tokens = tokens
@@ -261,17 +261,29 @@ class Bot:
     # --- paliers atteints --------------------------------------------------------------
 
     async def send_alert(self, call: TrackedCall, reached: float, multiple: float, now: float):
-        """L'alerte d'un palier, en réponse au call : avec l'image du call pour les gros paliers."""
+        """
+        L'alerte d'un palier, en réponse au call : avec l'image du call pour les gros paliers, ou sa
+        vidéo si [alerts] video est activé. La vidéo et l'image ne sont qu'un plus : si la vidéo
+        manque ou est refusée, l'alerte part avec l'image ; sans image non plus, en texte.
+        """
         text = format_milestone(call, reached, multiple, self.cfg.links, now)
         image_from = self.cfg.alerts.image_from
         if self.cards is not None and image_from and reached >= image_from:
-            image = await self.cards.build(call, reached, multiple, now)
-            if image:
+            card = await self.cards.build(call, reached, multiple, now, video=self.cfg.alerts.video)
+            if card and card.video:
                 try:
-                    await self.sender.send_photo(image, text, reply_to=call.message_id)
+                    await self.sender.send_video(
+                        card.video, text, reply_to=call.message_id, thumbnail=card.thumbnail,
+                        duration_s=card.duration_s, size=card.size,
+                    )
                     return
                 except SendError as e:
-                    # L'image n'est qu'un plus : refusée, l'alerte part en texte
+                    self._warn(f"Vidéo de l'alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+            if card:
+                try:
+                    await self.sender.send_photo(card.image, text, reply_to=call.message_id)
+                    return
+                except SendError as e:
                     self._warn(f"Image de l'alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
         await self.sender.send(text, reply_to=call.message_id)
 

@@ -5,6 +5,9 @@ graphique depuis le call et le gain, sur fond d'espace.
 Tout est dessiné avec Pillow et les polices de Windows, deux fois plus grand que l'image
 finale puis réduit, pour des bords lisses. Le texte de l'image est en anglais, comme les
 visuels de calls dont elle reprend le style.
+
+La même image sert à la vidéo (video.py) : une Scene sait se dessiner à un instant donné
+(Moment), du graphique arrêté au call jusqu'au palier. L'image fixe est le dernier instant.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import io
 import logging
 import math
 import random
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -47,6 +51,12 @@ PUMPFUN_SUPPLY = 1e9
 # En dessous, pas assez de bougies pour un graphique : une simple courbe du call à maintenant
 MIN_CANDLES = 3
 BUILD_TIMEOUT_S = 25.0
+# Temps maximal accordé à la fabrication de la vidéo, en secondes, une fois l'image faite. Mesuré
+# sur le PC de zig le 5 octobre 2026 : 5 à 7 s. Passé ce délai l'alerte part avec l'image fixe.
+VIDEO_TIMEOUT_S = 30.0
+# Vignette de la vidéo : ce que Telegram montre avant la lecture (aperçu, notification). Telegram
+# la veut en JPEG, de 320 pixels de côté au plus et de moins de 200 Ko.
+THUMBNAIL_SIZE = 320
 # Image facultative posée en bas à droite à la place du logo (fond transparent conseillé)
 MASCOT = ROOT / "assets" / "mascotte.png"
 
@@ -76,6 +86,28 @@ class CardData:
     logo: bytes | None = None
 
 
+@dataclass(frozen=True)
+class Moment:
+    """Un instant de la vidéo. Les valeurs par défaut sont celles de l'image fixe : tout est tracé."""
+
+    progress: float = 1.0  # part du graphique tracée après le call : 0 = arrêté au call, 1 = au palier
+    arrow: float = 1.0  # arrivée de la flèche du gain : 0 = absente, 1 = en place
+
+
+FINAL = Moment()
+
+
+@dataclass
+class Card:
+    """Ce qui part avec l'alerte d'un gros palier."""
+
+    image: bytes  # l'image fixe, en PNG
+    video: bytes | None = None  # la vidéo, en MP4 ; None : pas demandée, ou impossible à faire
+    thumbnail: bytes | None = None  # vignette de la vidéo : l'image fixe en petit, en JPEG
+    duration_s: float = 0.0  # durée de la vidéo
+    size: int = SIZE  # côté de l'image et de la vidéo, en pixels
+
+
 # --- nombres ---------------------------------------------------------------------------
 
 
@@ -90,7 +122,13 @@ def fmt_mcap(value: float) -> str:
 
 
 def fmt_gain(multiple: float) -> str:
-    return f"+{(multiple - 1) * 100:.0f}%"
+    """+430%, ou -12% : dans la vidéo, le prix peut passer un moment sous celui du call."""
+    return f"{round((multiple - 1) * 100):+d}%"
+
+
+def tint(multiple: float) -> tuple[int, int, int]:
+    """Vert au-dessus du prix du call, rouge en dessous."""
+    return GREEN if multiple >= 1 else RED
 
 
 def fmt_x(value: float) -> str:
@@ -176,11 +214,18 @@ def halo(layer: Image.Image, radius: float) -> Image.Image:
 
 
 def text_layer(
-    text: str, fnt, fill, glow: float = 0.0, underline: float = 0.0, angle: float = 0.0, thick: int = 0
+    text: str, fnt, fill, glow: float = 0.0, underline: float = 0.0, angle: float = 0.0, thick: int = 0,
+    frame: tuple[int, int, int, int] | None = None, quick: bool = False,
 ) -> Image.Image:
-    """Un texte sur calque transparent, avec halo, trait de soulignement et inclinaison au choix."""
+    """
+    Un texte sur calque transparent, avec halo, trait de soulignement et inclinaison au choix.
+    frame : cadre (celui de fnt.getbbox) à donner au calque à la place de celui du texte. Dans la
+    vidéo, un nombre qui défile change de largeur : avec le même cadre, il ne bouge pas de place.
+    quick : inclinaison deux fois plus rapide, à peine moins fine, pour les images de passage de la vidéo.
+    """
     pad = round((glow * 3 + 8 + thick) * S)
-    left, top, right, bottom = fnt.getbbox(text)
+    box = fnt.getbbox(text)
+    left, top, right, bottom = frame or box
     w, h = right - left, bottom - top
     line = round(underline * S)
     layer = Image.new("RGBA", (w + 2 * pad, h + 3 * line + 2 * pad), (0, 0, 0, 0))
@@ -188,13 +233,14 @@ def text_layer(
     d.text((pad - left, pad - top), text, font=fnt, fill=fill, stroke_width=thick * S, stroke_fill=fill)
     if line:
         y = pad + h + 1.6 * line
+        w = box[2] - left  # le trait s'arrête au bout du texte, pas au bout du cadre
         d.line([(pad, y), (pad + w, y)], fill=fill, width=line)
         for x in (pad, pad + w):
             d.ellipse((x - line / 2, y - line / 2, x + line / 2, y + line / 2), fill=fill)
     if glow:
         layer = halo(layer, glow)
     if angle:
-        layer = layer.rotate(angle, resample=Image.BICUBIC, expand=True)
+        layer = layer.rotate(angle, resample=Image.BILINEAR if quick else Image.BICUBIC, expand=True)
     return layer
 
 
@@ -313,53 +359,103 @@ def logo_image(raw: bytes | None, size: int, letter: str) -> Image.Image:
 
 # --- les blocs de l'image --------------------------------------------------------------
 
+# Sans bougies, le graphique est une simple courbe du call à maintenant : sa forme et son nombre de segments
+CURVE_POWER = 2.4
+CURVE_STEPS = 40
 
-def draw_chart(c: Canvas, data: CardData, box: tuple[float, float, float, float]):
-    """Le graphique en market cap : bougies depuis le call, niveau du call et niveau actuel."""
-    x0, y0, x1, y1 = box
+
+def chart_candles(data: CardData) -> list[Candle]:
+    """Les bougies du graphique, la dernière arrêtée au prix de l'alerte. Aucune s'il y en a trop peu."""
     candles = list(data.candles)
-    if len(candles) >= MIN_CANDLES:
-        # La dernière bougie s'arrête là où en est le prix au moment de l'alerte
-        last = candles[-1]
-        candles[-1] = Candle(
-            last.ts, last.open, max(last.high, data.multiple), min(last.low, data.multiple), data.multiple
-        )
+    if len(candles) < MIN_CANDLES:
+        return []
+    last = candles[-1]
+    candles[-1] = Candle(last.ts, last.open, max(last.high, data.multiple), min(last.low, data.multiple), data.multiple)
+    return candles
+
+
+def call_index(candles: list[Candle], call_ts: float) -> int:
+    """Le rang de la bougie pendant laquelle le call a été fait."""
+    return max((i for i, k in enumerate(candles) if k.ts <= call_ts), default=0)
+
+
+def trace(data: CardData, candles: list[Candle], progress: float) -> tuple[list[Candle], float]:
+    """
+    Le graphique quand son tracé en est à progress (0 = arrêté au call, 1 = au palier) : les bougies
+    à dessiner, la dernière en train de se former, et le multiple du prix du call à cet instant.
+    Ce multiple suit les vraies bougies : il peut redescendre, et passer sous 1, avant le palier.
+    Sans bougies (candles vide), il suit la courbe dessinée à leur place.
+    """
+    progress = min(max(progress, 0.0), 1.0)
+    if not candles:
+        return [], 1 + (data.multiple - 1) * progress**CURVE_POWER
+    if progress >= 1:
+        return candles, data.multiple
+    first = call_index(candles, data.call_ts)
+    done, part = divmod(progress * (len(candles) - first), 1)
+    done = int(done)
+    shown = candles[: first + done]
+    # Le call a été fait pendant sa bougie : le multiple part du prix du call (1), puis de bougie en bougie
+    start = candles[first + done - 1].close if done else 1.0
+    if not part:
+        return shown, start
+    k = candles[first + done]
+    shown.append(Candle(k.ts, k.open, *(k.open + (v - k.open) * part for v in (k.high, k.low, k.close))))
+    return shown, start + (k.close - start) * part
+
+
+def draw_chart(
+    c: Canvas, data: CardData, candles: list[Candle], box: tuple[float, float, float, float], progress: float = 1.0
+):
+    """
+    Le graphique en market cap : bougies depuis le call, niveau du call et niveau actuel.
+    candles : celles de chart_candles. progress : part du tracé déjà faite (voir trace).
+    L'échelle est celle du graphique complet : dans la vidéo, les bougies montent dans un cadre fixe.
+    """
+    x0, y0, x1, y1 = box
+    if candles:
         low = min(min(k.low for k in candles), 1.0)
         high = max(max(k.high for k in candles), 1.0)
     else:
-        candles = []
         low, high = min(1.0, data.multiple), max(1.0, data.multiple)
     span = (high - low) or 1.0
     low, high = low - span * 0.07, high + span * 0.09
+    shown, multiple = trace(data, candles, progress)
+    color = tint(multiple)
 
     def y_of(multiple: float) -> float:
         return y1 - (multiple - low) / (high - low) * (y1 - y0)
 
-    y_call, y_now = y_of(1.0), y_of(data.multiple)
+    y_call, y_now = y_of(1.0), y_of(multiple)
     for tick in nice_ticks(max(low, 0) * data.call_mcap, high * data.call_mcap):
         y = y_of(tick / data.call_mcap)
         c.d.line([(x0 * S, y * S), (x1 * S, y * S)], fill=GRID, width=S)
         if min(abs(y - y_call), abs(y - y_now)) > 26:
             c.text(x1 + 14, y, fmt_mcap(tick), "regular", 22, GREY, "lm")
     c.dashed(x0, x1 + 8, y_call, (116, 124, 160))
-    c.dashed(x0, x1 + 8, y_now, GREEN)
+    c.dashed(x0, x1 + 8, y_now, color)
 
     if candles:
         slot = (x1 - x0) / len(candles)
         body = max(min(slot * 0.64, 16), 1.5)
-        for i, k in enumerate(candles):
+        for i, k in enumerate(shown):
             x = x0 + (i + 0.5) * slot
-            color = GREEN if k.close >= k.open else RED
-            c.d.line([(x * S, y_of(k.high) * S), (x * S, y_of(k.low) * S)], fill=color, width=max(S, round(body * S / 6)))
+            ink = GREEN if k.close >= k.open else RED
+            c.d.line([(x * S, y_of(k.high) * S), (x * S, y_of(k.low) * S)], fill=ink, width=max(S, round(body * S / 6)))
             top, bottom = y_of(max(k.open, k.close)), y_of(min(k.open, k.close))
-            c.d.rectangle(((x - body / 2) * S, top * S, (x + body / 2) * S, max(bottom, top + 1) * S), fill=color)
-        index = max((i for i, k in enumerate(candles) if k.ts <= data.call_ts), default=0)
-        x_call = x0 + (index + 0.5) * slot
+            c.d.rectangle(((x - body / 2) * S, top * S, (x + body / 2) * S, max(bottom, top + 1) * S), fill=ink)
+        x_call = x0 + (call_index(candles, data.call_ts) + 0.5) * slot
     else:
-        points = [
-            ((x0 + (x1 - x0) * t / 40) * S, y_of(1 + (data.multiple - 1) * (t / 40) ** 2.4) * S) for t in range(41)
-        ]
-        c.d.line(points, fill=GREEN, width=4 * S, joint="curve")
+
+        def point(t: float) -> tuple[float, float]:
+            return (x0 + (x1 - x0) * t) * S, y_of(1 + (data.multiple - 1) * t**CURVE_POWER) * S
+
+        steps = CURVE_STEPS * min(max(progress, 0.0), 1.0)
+        points = [point(t / CURVE_STEPS) for t in range(int(steps) + 1)]
+        if steps % 1:
+            points.append(point(steps / CURVE_STEPS))
+        if len(points) > 1:
+            c.d.line(points, fill=color, width=4 * S, joint="curve")
         x_call = x0
     c.d.ellipse(((x_call - 7) * S, (y_call - 7) * S, (x_call + 7) * S, (y_call + 7) * S), fill=(12, 14, 26), outline=WHITE, width=2 * S)
 
@@ -368,7 +464,7 @@ def draw_chart(c: Canvas, data: CardData, box: tuple[float, float, float, float]
         y_call = y_now + 34 if y_call >= y_now else y_now - 34
     for y, value, fill, ink in (
         (y_call, data.call_mcap, (58, 66, 102), WHITE),
-        (y_now, data.call_mcap * data.multiple, GREEN, (5, 24, 13)),
+        (y_now, data.call_mcap * multiple, color, (5, 24, 13) if multiple >= 1 else (40, 6, 10)),
     ):
         label = fmt_mcap(value)
         w = face("bold", 22, label).getlength(label) / S + 20
@@ -376,101 +472,198 @@ def draw_chart(c: Canvas, data: CardData, box: tuple[float, float, float, float]
         c.text(x1 + 8 + w / 2, y, label, "bold", 22, ink, "mm")
 
 
+class Scene:
+    """
+    L'image d'un call, qui sait se dessiner à chaque instant de la vidéo.
+
+    Ce qui ne bouge pas est dessiné une seule fois, en deux couches : le dessous (fond, en-tête,
+    fiche du call, cadre du graphique, signature) et le dessus (mascotte ou logo, qui passent
+    devant le gain). Entre les deux vient, à chaque instant, ce qui bouge : les bougies, la
+    market cap actuelle et le gain.
+    moments : les instants qui seront dessinés (un seul pour l'image fixe). Les nombres qui
+    défilent sont cadrés sur le plus large d'entre eux, pour que rien ne se bouscule en route.
+    """
+
+    def __init__(self, data: CardData, mascot: Path | None = None, moments=(FINAL,)):
+        self.data = data
+        self.mascot = mascot
+        self.symbol = printable(data.symbol) or data.mint[:6]
+        name = printable(data.name)
+        self.name = "" if name.lower() == self.symbol.lower() else name
+        self.ticker = "$" + self.symbol
+        self.caller = printable(data.caller) or "?"
+        self.called = fmt_mcap(data.call_mcap)
+        self.candles = chart_candles(data)
+        self._logos: dict[int, Image.Image] = {}
+
+        multiples = {self.multiple(moment) for moment in moments} | {data.multiple}
+        mcaps = [fmt_mcap(data.call_mcap * m) for m in multiples]
+        self.mcap_w = max(face("black", 44, text).getlength(text) for text in mcaps) / S
+        gains = [fmt_gain(m) for m in multiples]
+        self.gain_size = min(fit("marker", 132, text, 400, 60) for text in gains)
+        boxes = [font("marker", self.gain_size).getbbox(text) for text in gains]
+        self.gain_frame = (
+            min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+        )
+
+        arrow = Image.new("RGBA", (190 * S, 220 * S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(arrow)
+        d.line([(50 * S, 180 * S), (126 * S, 66 * S)], fill=GREEN, width=11 * S)
+        d.polygon([(150 * S, 30 * S), (146 * S, 96 * S), (96 * S, 62 * S)], fill=GREEN)
+        self.arrow = halo(arrow, 7)
+
+        self.now_x = 0.0  # où s'écrit la market cap actuelle dans la fiche : fixé par _under
+        self.rocket = False  # la fusée du coin en bas à droite, dessinée en dernier : fixé par _over
+        self.under = self._under()
+        # Du dessus, on ne garde que la partie dessinée et sa place : bien plus rapide à poser à chaque image
+        over = self._over()
+        self.over_box = over.getbbox()
+        self.over = over.crop(self.over_box) if self.over_box else None
+
+    def logo(self, size: int) -> Image.Image:
+        if size not in self._logos:
+            self._logos[size] = logo_image(self.data.logo, size, self.symbol)
+        return self._logos[size]
+
+    def multiple(self, moment: Moment) -> float:
+        """Le multiple du prix du call affiché à cet instant."""
+        return trace(self.data, self.candles, moment.progress)[1]
+
+    def _under(self) -> Image.Image:
+        """Le dessous : tout ce qui ne bouge pas et passe sous le gain."""
+        data, symbol, name = self.data, self.symbol, self.name
+        c = Canvas(background(data.mint))
+
+        # En-tête : logo, token
+        c.layer(self.logo(128), 56, 56)
+        c.text(212, 150, symbol, "black", fit("black", 104, symbol, 368, 40), WHITE)
+        c.text(214, 200, shorten(name or self.ticker, "regular", 38, 368), "regular", 38, MUTED)
+
+        # « CALLED AT 45.6K MC »
+        c.layer(text_layer("CALLED AT", font("marker", 62), WHITE, glow=3, angle=5), 34, 216)
+        size = fit("black", 168, self.called, 370, 80)
+        layer = text_layer(self.called, font("black", size), GREEN, glow=9)
+        c.layer(layer, 26, 322 + (168 - size) * 0.5)
+        c.layer(text_layer("MC", font("marker", 58), WHITE, glow=3, angle=5), 34 + layer.width / S - 30, 400)
+
+        # Fiche du call
+        c.panel((40, 560, 580, 904), 22, PANEL, EDGE)
+        c.layer(self.logo(54), 62, 582)
+        end = c.text(130, 598, shorten(symbol, "bold", 30, 180), "bold", 30, WHITE, "lm")
+        if name:
+            c.text(end + 10, 599, shorten(name, "regular", 27, 556 - end - 10), "regular", 27, MUTED, "lm")
+        since = f"{fmt_span(data.age_s)} since call  ·  by {self.caller}"
+        c.text(130, 630, shorten(since, "regular", 22, 426), "regular", 22, GREY, "lm")
+        c.panel((60, 660, 560, 884), 16, INNER, (255, 255, 255, 18))
+        c.emoji(80, 702, "\U0001F680", 32)
+        end = c.text(134, 702, "CALL :", "bold", 30, SOFT, "lm")
+        c.text(end + 12, 702, shorten(self.ticker, "bold", 30, 540 - end - 12), "bold", 30, GREEN, "lm")
+        end = c.text(82, 752, "MC :", "regular", 30, SOFT, "lm")
+        c.text(end + 12, 752, self.called, "bold", 30, GREEN, "lm")
+        end = c.text(82, 798, "CA :", "regular", 30, SOFT, "lm")
+        c.text(end + 12, 799, data.mint, "mono", fit("mono", 22, data.mint, 540 - end - 12), MUTED, "lm")
+        self.now_x = c.text(82, 846, "Now :", "regular", 30, SOFT, "lm") + 12
+
+        # Cadre du graphique : la place de la market cap actuelle est réservée à sa plus grande largeur
+        c.panel((600, 56, 1168, 600), 22, PANEL, EDGE)
+        c.layer(self.logo(44), 622, 78)
+        c.text(1112, 104, "MC", "bold", 24, GREY, "lm")
+        room = 1104 - self.mcap_w - 20
+        end = c.text(680, 100, shorten(symbol, "bold", 28, room - 680), "bold", 28, WHITE, "lm")
+        if name and room - end > 60:
+            c.text(end + 10, 101, shorten(name, "regular", 26, room - end - 10), "regular", 26, MUTED, "lm")
+
+        # En bas à gauche : qui a fait le call, et en combien de temps
+        by = f"CALLED BY {self.caller.upper()}."
+        c.layer(text_layer(by, face("marker", fit("marker", 50, by, 520, 24), by), WHITE, glow=3, angle=6), 34, 940)
+        done = f"{fmt_x(data.milestone).upper()} IN {fmt_span(data.age_s).upper()}."
+        c.layer(text_layer(done, font("marker", 56), WHITE, glow=3, underline=5, angle=6), 46, 1030)
+        return c.img
+
+    def _over(self) -> Image.Image:
+        """Le dessus, sur calque transparent : ce qui ne bouge pas et passe devant le gain."""
+        c = Canvas(Image.new("RGBA", (W, W), (0, 0, 0, 0)))
+
+        # En bas à droite : la mascotte si un fichier est fourni, sinon le logo en grand
+        picture = None
+        if self.mascot and self.mascot.exists():
+            try:
+                picture = Image.open(self.mascot).convert("RGBA")
+                picture.thumbnail((560 * S, 400 * S), Image.LANCZOS)
+            except Exception:
+                log.warning("Mascotte illisible : %s", self.mascot.name)
+                picture = None
+        if picture is not None:
+            stamp(c.img, picture, W - picture.width, W - picture.height)
+        else:
+            ring = Image.new("RGBA", (330 * S, 330 * S), (0, 0, 0, 0))
+            ImageDraw.Draw(ring).ellipse((48 * S, 48 * S, 282 * S, 282 * S), outline=GREEN, width=5 * S)
+            c.layer(halo(ring, 10), 790, 770)
+            c.layer(self.logo(216), 847, 827)
+            moon = shorten(self.ticker.upper(), "marker", 40, 300)
+            c.layer(text_layer(moon, face("marker", 40, moon), WHITE, glow=3, angle=-6), 770, 1056)
+            c.layer(text_layer("TO THE MOON", font("marker", 36), WHITE, glow=3, angle=-6), 800, 1110)
+            self.rocket = True
+        return c.img
+
+    def image(self, moment: Moment = FINAL) -> Image.Image:
+        """L'image à cet instant, encore deux fois plus grande que l'image finale."""
+        data = self.data
+        multiple = self.multiple(moment)
+        color = tint(multiple)
+        current = fmt_mcap(data.call_mcap * multiple)
+        c = Canvas(self.under.copy())
+
+        # Graphique
+        c.text(1104, 100, current, "black", 44, color, "rm")
+        draw_chart(c, data, self.candles, (622, 150, 1058, 572), moment.progress)
+
+        # Fiche du call : où en est le prix
+        end = c.text(self.now_x, 846, current, "bold", 30, WHITE, "lm")
+        way = "↑" if multiple >= 1 else "↓"
+        c.text(end + 14, 846, f"{fmt_x(round(multiple, 2))}  {way}", "bold", 30, color, "lm")
+
+        # Le gain, façon feutre, et sa flèche
+        layer = text_layer(
+            fmt_gain(multiple), font("marker", self.gain_size), color, glow=8, underline=9, angle=7, thick=2,
+            frame=self.gain_frame, quick=moment != FINAL,
+        )
+        c.layer(layer, 592, 590 + (132 - self.gain_size) * 0.6)
+        if moment.arrow > 0:
+            arrow, back = self.arrow, (1 - min(moment.arrow, 1.0)) * 40
+            if back:
+                # Elle arrive en glissant dans son propre sens, de plus en plus nette
+                arrow = arrow.copy()
+                arrow.putalpha(arrow.getchannel("A").point(lambda v: round(v * moment.arrow)))
+            c.layer(arrow, 1000 - back * 0.55, 606 + back * 0.83)
+
+        if self.over is not None:
+            c.layer(self.over, self.over_box[0] / S, self.over_box[1] / S)
+        if self.rocket:
+            c.emoji(1096, 1128, "\U0001F680", 38)
+        return c.img
+
+    def png(self) -> bytes:
+        """L'image fixe, en PNG."""
+        out = io.BytesIO()
+        self.image().resize((SIZE, SIZE), Image.LANCZOS).convert("RGB").save(out, "PNG", optimize=True)
+        return out.getvalue()
+
+
 def render(data: CardData, mascot: Path | None = None) -> bytes:
     """L'image du call, en PNG."""
-    symbol = printable(data.symbol) or data.mint[:6]
-    name = printable(data.name)
-    if name.lower() == symbol.lower():
-        name = ""
-    ticker = "$" + symbol
-    caller = printable(data.caller) or "?"
-    called = fmt_mcap(data.call_mcap)
-    current = fmt_mcap(data.call_mcap * data.multiple)
+    return Scene(data, mascot).png()
 
-    c = Canvas(background(data.mint))
 
-    # En-tête : logo, token
-    c.layer(logo_image(data.logo, 128, symbol), 56, 56)
-    c.text(212, 150, symbol, "black", fit("black", 104, symbol, 368, 40), WHITE)
-    c.text(214, 200, shorten(name or ticker, "regular", 38, 368), "regular", 38, MUTED)
-
-    # « CALLED AT 45.6K MC »
-    c.layer(text_layer("CALLED AT", font("marker", 62), WHITE, glow=3, angle=5), 34, 216)
-    size = fit("black", 168, called, 370, 80)
-    layer = text_layer(called, font("black", size), GREEN, glow=9)
-    c.layer(layer, 26, 322 + (168 - size) * 0.5)
-    c.layer(text_layer("MC", font("marker", 58), WHITE, glow=3, angle=5), 34 + layer.width / S - 30, 400)
-
-    # Graphique
-    c.panel((600, 56, 1168, 600), 22, PANEL, EDGE)
-    c.layer(logo_image(data.logo, 44, symbol), 622, 78)
-    c.text(1104, 100, current, "black", 44, GREEN, "rm")
-    c.text(1112, 104, "MC", "bold", 24, GREY, "lm")
-    room = 1104 - face("black", 44, current).getlength(current) / S - 20
-    end = c.text(680, 100, shorten(symbol, "bold", 28, room - 680), "bold", 28, WHITE, "lm")
-    if name and room - end > 60:
-        c.text(end + 10, 101, shorten(name, "regular", 26, room - end - 10), "regular", 26, MUTED, "lm")
-    draw_chart(c, data, (622, 150, 1058, 572))
-
-    # Fiche du call
-    c.panel((40, 560, 580, 904), 22, PANEL, EDGE)
-    c.layer(logo_image(data.logo, 54, symbol), 62, 582)
-    end = c.text(130, 598, shorten(symbol, "bold", 30, 180), "bold", 30, WHITE, "lm")
-    if name:
-        c.text(end + 10, 599, shorten(name, "regular", 27, 556 - end - 10), "regular", 27, MUTED, "lm")
-    c.text(130, 630, shorten(f"{fmt_span(data.age_s)} since call  ·  by {caller}", "regular", 22, 426), "regular", 22, GREY, "lm")
-    c.panel((60, 660, 560, 884), 16, INNER, (255, 255, 255, 18))
-    c.emoji(80, 702, "\U0001F680", 32)
-    end = c.text(134, 702, "CALL :", "bold", 30, SOFT, "lm")
-    c.text(end + 12, 702, shorten(ticker, "bold", 30, 540 - end - 12), "bold", 30, GREEN, "lm")
-    end = c.text(82, 752, "MC :", "regular", 30, SOFT, "lm")
-    c.text(end + 12, 752, called, "bold", 30, GREEN, "lm")
-    end = c.text(82, 798, "CA :", "regular", 30, SOFT, "lm")
-    c.text(end + 12, 799, data.mint, "mono", fit("mono", 22, data.mint, 540 - end - 12), MUTED, "lm")
-    end = c.text(82, 846, "Now :", "regular", 30, SOFT, "lm")
-    end = c.text(end + 12, 846, current, "bold", 30, WHITE, "lm")
-    c.text(end + 14, 846, f"{fmt_x(round(data.multiple, 2))}  ↑", "bold", 30, GREEN, "lm")
-
-    # Le gain, façon feutre
-    gain = fmt_gain(data.multiple)
-    size = fit("marker", 132, gain, 400, 60)
-    layer = text_layer(gain, font("marker", size), GREEN, glow=8, underline=9, angle=7, thick=2)
-    c.layer(layer, 592, 590 + (132 - size) * 0.6)
-    arrow = Image.new("RGBA", (190 * S, 220 * S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(arrow)
-    d.line([(50 * S, 180 * S), (126 * S, 66 * S)], fill=GREEN, width=11 * S)
-    d.polygon([(150 * S, 30 * S), (146 * S, 96 * S), (96 * S, 62 * S)], fill=GREEN)
-    c.layer(halo(arrow, 7), 1000, 606)
-
-    # En bas à gauche : qui a fait le call, et en combien de temps
-    by = f"CALLED BY {caller.upper()}."
-    c.layer(text_layer(by, face("marker", fit("marker", 50, by, 520, 24), by), WHITE, glow=3, angle=6), 34, 940)
-    done = f"{fmt_x(data.milestone).upper()} IN {fmt_span(data.age_s).upper()}."
-    c.layer(text_layer(done, font("marker", 56), WHITE, glow=3, underline=5, angle=6), 46, 1030)
-
-    # En bas à droite : la mascotte si un fichier est fourni, sinon le logo en grand
-    picture = None
-    if mascot and mascot.exists():
-        try:
-            picture = Image.open(mascot).convert("RGBA")
-            picture.thumbnail((560 * S, 400 * S), Image.LANCZOS)
-        except Exception:
-            log.warning("Mascotte illisible : %s", mascot.name)
-            picture = None
-    if picture is not None:
-        stamp(c.img, picture, W - picture.width, W - picture.height)
-    else:
-        ring = Image.new("RGBA", (330 * S, 330 * S), (0, 0, 0, 0))
-        ImageDraw.Draw(ring).ellipse((48 * S, 48 * S, 282 * S, 282 * S), outline=GREEN, width=5 * S)
-        c.layer(halo(ring, 10), 790, 770)
-        c.layer(logo_image(data.logo, 216, symbol), 847, 827)
-        moon = shorten(ticker.upper(), "marker", 40, 300)
-        c.layer(text_layer(moon, face("marker", 40, moon), WHITE, glow=3, angle=-6), 770, 1056)
-        c.layer(text_layer("TO THE MOON", font("marker", 36), WHITE, glow=3, angle=-6), 800, 1110)
-        c.emoji(1096, 1128, "\U0001F680", 38)
-
+def thumbnail(png: bytes) -> bytes:
+    """
+    La vignette d'une vidéo, tirée de son image fixe. Sans elle, Telegram montrerait la première
+    image de la vidéo, celle où le graphique est encore arrêté au call.
+    """
+    picture = Image.open(io.BytesIO(png)).convert("RGB")
+    picture.thumbnail((THUMBNAIL_SIZE, THUMBNAIL_SIZE), Image.LANCZOS)
     out = io.BytesIO()
-    c.img.resize((SIZE, SIZE), Image.LANCZOS).convert("RGB").save(out, "PNG", optimize=True)
+    picture.save(out, "JPEG", quality=85)
     return out.getvalue()
 
 
@@ -495,22 +688,51 @@ def card_data(call: TrackedCall, milestone: float, multiple: float, now: float, 
 
 
 class CardMaker:
-    def __init__(self, market: MarketData, mascot: Path | None = MASCOT):
+    """film : ce qui transforme une scène en vidéo (video.Film). None : image seulement."""
+
+    def __init__(self, market: MarketData, mascot: Path | None = MASCOT, film=None):
         self.market = market
         self.mascot = mascot
+        self.film = film
 
-    async def _build(self, call: TrackedCall, milestone: float, multiple: float, now: float) -> bytes:
+    async def _build(self, call: TrackedCall, milestone: float, multiple: float, now: float, video: bool):
         # Pas de graphique hors Solana : l'image garde une simple courbe du call à maintenant
         market = await self.market.fetch(call.mint, call.created_ts, now) if is_solana_mint(call.mint) else Market()
         data = card_data(call, milestone, multiple, now, market)
-        return await asyncio.to_thread(render, data, self.mascot)
+        scene = await asyncio.to_thread(Scene, data, self.mascot, self.film.moments if video else (FINAL,))
+        return scene, Card(await asyncio.to_thread(scene.png))
 
-    async def build(self, call: TrackedCall, milestone: float, multiple: float, now: float) -> bytes | None:
-        """Ne lève jamais d'erreur : None si l'image n'a pas pu être faite, l'alerte part alors en texte."""
+    async def _shoot(self, scene: Scene, mint: str) -> bytes | None:
+        """La vidéo de la scène, ou None : l'alerte part alors avec l'image fixe."""
+        stop = threading.Event()
         try:
-            return await asyncio.wait_for(self._build(call, milestone, multiple, now), BUILD_TIMEOUT_S)
+            return await asyncio.wait_for(asyncio.to_thread(self.film.shoot, scene, stop), VIDEO_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.warning("Vidéo du call sur %s : trop long, alerte envoyée avec l'image fixe", mint)
+        except Exception as e:
+            log.warning("Vidéo du call sur %s impossible (%s), alerte envoyée avec l'image fixe", mint, e)
+        finally:
+            stop.set()  # la fabrication tourne à part : elle s'arrête d'elle-même en voyant ce signal
+        return None
+
+    async def build(
+        self, call: TrackedCall, milestone: float, multiple: float, now: float, video: bool = False
+    ) -> Card | None:
+        """
+        Ne lève jamais d'erreur : None si l'image n'a pas pu être faite, l'alerte part alors en texte.
+        video : fabriquer aussi la vidéo. Si elle échoue, l'image fixe reste (Card.video vaut None).
+        """
+        video = video and self.film is not None
+        try:
+            scene, card = await asyncio.wait_for(self._build(call, milestone, multiple, now, video), BUILD_TIMEOUT_S)
         except asyncio.TimeoutError:
             log.warning("Image du call sur %s : trop long, alerte envoyée sans image", call.mint)
+            return None
         except Exception:
             log.exception("Image du call sur %s impossible, alerte envoyée sans image", call.mint)
-        return None
+            return None
+        if video:
+            card.video = await self._shoot(scene, call.mint)
+            if card.video:
+                card.thumbnail, card.duration_s = thumbnail(card.image), self.film.duration_s
+        return card

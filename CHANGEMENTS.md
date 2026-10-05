@@ -22,6 +22,68 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-05 : `pumpfun-calls-bot` : une vidéo à la place de l'image aux gros paliers (option)
+
+- **Branche :** `zig/video-paliers` (pull request à ouvrir : https://github.com/OffNorth/pump-radar-bots/pull/new/zig/video-paliers).
+- **Auteur :** zig, avec Claude.
+- **État :** sur la branche, pas encore fusionné. **Désactivé par défaut** : sans toucher à `config.toml`, le bot envoie l'image comme avant.
+
+### Pourquoi
+L'alerte d'un gros palier (×5 et plus) part avec une image fixe. Une vidéo où l'on voit le prix monter depuis le call retient mieux l'œil dans
+le channel, et montre le parcours réel du prix au lieu du seul résultat.
+
+### Ce qui change
+Avec `video = true` dans `[alerts]`, l'alerte part avec une **vidéo de 7 secondes** au lieu de l'image, à partir du même palier (`image_from`) :
+
+1. 0,5 s : la carte habituelle, graphique arrêté au call, gain à +0 %.
+2. 2,5 s : les bougies se tracent une à une jusqu'au palier ; la market cap, le multiple et le gain défilent.
+3. 0,3 s : la flèche du gain arrive.
+4. 3,5 s : l'image finale reste (c'est exactement l'image fixe d'avant), puis Telegram relance la vidéo.
+
+Elle est envoyée comme « animation » Telegram (MP4 H.264 sans son, 1200 × 1200, 250 à 300 Ko) : lecture automatique, en boucle. Une vignette
+(l'image finale en petit) évite que l'aperçu montre la carte encore vide.
+
+**Le gain qui défile suit les vraies bougies de GeckoTerminal.** Si le prix est passé sous celui du call avant de monter, la vidéo le montre,
+en rouge (« -22 % »). C'est voulu : une montée régulière inventée serait une fausse information (règle 5 de `CLAUDE.md`). Sans bougies
+(GeckoTerminal muet), la vidéo trace la même courbe simple que l'image.
+
+**L'image fixe n'a pas changé** : le dessin a été réorganisé (une `Scene` qui se dessine à un instant donné), et l'image obtenue a été comparée
+à celle d'avant sur 6 cas (avec et sans bougies, logo, mascotte, noms longs, multiple énorme) : 0 pixel de différence.
+
+### Comment l'activer
+1. Installer ffmpeg dans l'environnement du bot (une fois, 30 Mo) : dans `pumpfun-calls-bot`,
+   `venv\Scripts\python.exe -m pip install -r requirements.txt`. (`start.bat` ne le fait qu'à la toute première installation.)
+2. Double-clic sur `video.bat` : fabrique un aperçu avec le call le mieux monté de la mémoire du bot et l'ouvre. Rien n'est envoyé.
+3. Dans `config.toml`, section `[alerts]` : `video = true`, puis relancer le bot. Au lancement il écrit « Alertes des gros paliers en vidéo ».
+
+### Comment l'annuler
+`video = false` dans `config.toml`, puis relancer le bot. Rien d'autre à défaire.
+
+### Ce qu'il faut savoir et surveiller
+- **L'alerte part 5 à 7 secondes plus tard qu'avec l'image** (mesuré sur le PC de zig, bot en marche : 71 images à dessiner, 0,06 s chacune).
+  L'image elle-même demandait déjà 5 à 10 s. Le relais des calls n'est pas ralenti (le dessin tourne à part), mais si plusieurs calls passent ×5
+  dans le même relevé, leurs alertes partent l'une après l'autre.
+- **Repli automatique** : ffmpeg absent, vidéo trop longue à faire (30 s) ou refusée par Telegram → l'alerte part avec l'image ; image impossible
+  → en texte. Chercher « Vidéo » dans `data/bot.log` pour voir si cela arrive.
+- **Sans ffmpeg, le bot ne s'arrête pas** : il écrit « ffmpeg n'est pas installé : alertes avec l'image, sans vidéo » et continue.
+- La durée de chaque phase et la cadence (25 images par seconde) se règlent en tête de `callsbot/video.py`. Allonger le tracé retarde l'alerte d'autant.
+- Le dessin se fait sur un seul fil d'exécution, exprès (voir `CLAUDE.md` §4).
+
+### Ce qui a été vérifié, et ce qui ne l'a pas été
+- **Vérifié :** les deux suites de tests (165 tests pour `pumpfun-calls-bot`, dont un vrai encodage par ffmpeg ; 59 pour `abo-bot`) ; l'image fixe
+  identique au pixel près ; un aperçu réel fabriqué par `run.py --video` sur un call de la mémoire du bot (bougies réelles de GeckoTerminal), regardé
+  image par image ; le fichier produit (H.264, 25 images/s, couleurs BT.709, index en tête pour une lecture immédiate).
+- **PAS vérifié :** l'envoi réel à Telegram (`sendAnimation`) et son affichage dans le channel, sur téléphone comme sur ordinateur (lecture
+  automatique, boucle, vignette) ; une alerte réelle en production ; le temps de fabrication sur le PC de Valentin. **Faire un essai réel avant
+  de compter dessus.**
+
+### Fichiers modifiés
+`callsbot/video.py` (nouveau), `callsbot/card.py` (`Scene`, `Moment`, `trace`, `Card`, `CardMaker.build(video=…)`), `callsbot/telegram.py` (`send_video`,
+fichiers joints), `callsbot/bot.py` (`send_alert`), `callsbot/config.py`, `config.toml`, `run.py` (`--video`), `video.bat` (nouveau), `requirements.txt`
+(`imageio-ffmpeg`), `README.md`, tests (`test_video.py` nouveau, `test_card.py`, `test_bot.py`, `test_config.py`), `CLAUDE.md`.
+
+---
+
 ## 2026-10-04 : `pumpfun-calls-bot` : les changements de la liste des callers ne vont plus qu'aux administrateurs
 
 - **Branche :** directement sur `main`, à la demande du propriétaire du dépôt.

@@ -20,6 +20,8 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(cfg.alerts.multiples, [2.0, 5.0, 10.0, 20.0])
         self.assertEqual(cfg.alerts.image_from, 5.0)
+        self.assertFalse(cfg.alerts.video)  # la vidéo des gros paliers est un choix : image par défaut
+        self.assertTrue(parse_config({"alerts": {"video": True}}, {}).alerts.video)
         self.assertEqual(cfg.interval_s, 7.5)
         self.assertEqual(cfg.lookup_timeout_s, 2.0)
         self.assertEqual(cfg.accounts, [])
@@ -69,6 +71,7 @@ class ConfigTest(unittest.TestCase):
             {"alerts": {"check_s": 5}},
             {"alerts": {"image_from": -1}},
             {"alerts": {"image_from": "x5"}},
+            {"alerts": {"video": "oui"}},
             {"extension": {"authors": "elonmusk"}},
             {"extension": {"replies": "oui"}},
             {"extension": {"authors": ["@"]}},

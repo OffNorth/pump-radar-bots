@@ -26,6 +26,8 @@ CARDS_DIR = ROOT / "data" / "cards"
 MAX_RATE_LIMIT_WAIT_S = 60.0
 # La liste des administrateurs du channel est relue au plus toutes les 10 minutes
 ADMINS_REFRESH_S = 600.0
+# Temps laissé à l'envoi d'un message avec fichier (image de 0,4 Mo, vidéo de 0,3 Mo), en secondes
+UPLOAD_TIMEOUT_S = 45
 
 
 class SendError(Exception):
@@ -57,18 +59,20 @@ class Telegram:
         self._admins: list[int] = []
         self._admins_at = 0.0
 
-    async def call(self, method: str, payload: dict | None = None, photo: bytes | None = None):
+    async def call(self, method: str, payload: dict | None = None, files: dict | None = None):
+        """files : fichiers joints, {nom du champ: (nom du fichier, contenu, type)}."""
         url = f"{API}/bot{self.token}/{method}"
         for attempt in range(3):
-            if photo is None:
+            if not files:
                 body, timeout = {"json": payload or {}}, 15
             else:
                 # Un fichier part en formulaire, refait à chaque essai : il ne sert qu'une fois
                 form = aiohttp.FormData()
                 for key, value in (payload or {}).items():
                     form.add_field(key, value if isinstance(value, str) else json.dumps(value))
-                form.add_field("photo", photo, filename="call.png", content_type="image/png")
-                body, timeout = {"data": form}, 45
+                for key, (filename, content, content_type) in files.items():
+                    form.add_field(key, content, filename=filename, content_type=content_type)
+                body, timeout = {"data": form}, UPLOAD_TIMEOUT_S
             try:
                 async with self.session.post(url, timeout=aiohttp.ClientTimeout(total=timeout), **body) as resp:
                     status = resp.status
@@ -145,7 +149,29 @@ class Telegram:
         payload = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}
         if reply_to:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
-        result = await self.call("sendPhoto", payload, photo=photo)
+        result = await self.call("sendPhoto", payload, files={"photo": ("call.png", photo, "image/png")})
+        return (result or {}).get("message_id")
+
+    async def send_video(
+        self, video: bytes, caption: str, reply_to: int | None = None, thumbnail: bytes | None = None,
+        duration_s: float = 0.0, size: int = 0,
+    ) -> int | None:
+        """
+        Publie une vidéo (MP4 sans son) avec son texte en légende, 1024 caractères au plus.
+        Elle part comme « animation » : Telegram la lit seul, en boucle, comme un GIF.
+        thumbnail : vignette JPEG montrée avant la lecture. size : côté de la vidéo, en pixels.
+        """
+        payload = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}
+        if duration_s:
+            payload["duration"] = round(duration_s)
+        if size:
+            payload["width"] = payload["height"] = size
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        files = {"animation": ("call.mp4", video, "video/mp4")}
+        if thumbnail:
+            files["thumbnail"] = ("call.jpg", thumbnail, "image/jpeg")
+        result = await self.call("sendAnimation", payload, files=files)
         return (result or {}).get("message_id")
 
     async def me(self) -> str:
@@ -183,9 +209,16 @@ class Console:
         await self.send(f"{caption}\n\n[image : {path}]", reply_to)
         return None
 
+    async def send_video(self, video: bytes, caption: str, reply_to: int | None = None, **_) -> None:
+        """La vidéo est rangée dans data/cards, comme l'image."""
+        path = save_card(video, time.strftime("%Y%m%d-%H%M%S"), ".mp4")
+        await self.send(f"{caption}\n\n[vidéo : {path}]", reply_to)
+        return None
 
-def save_card(photo: bytes, name: str) -> Path:
+
+def save_card(content: bytes, name: str, suffix: str = ".png") -> Path:
+    """Range une image (ou une vidéo, avec suffix=".mp4") dans data/cards et renvoie son chemin."""
     CARDS_DIR.mkdir(parents=True, exist_ok=True)
-    path = CARDS_DIR / f"{name}.png"
-    path.write_bytes(photo)
+    path = CARDS_DIR / f"{name}{suffix}"
+    path.write_bytes(content)
     return path
