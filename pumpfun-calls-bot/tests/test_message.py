@@ -3,7 +3,7 @@ import unittest
 from callsbot.config import Link, Selection
 from callsbot.message import (
     clean_thesis, fmt_age, fmt_count, fmt_multiple, fmt_usd, format_call, format_change, format_milestone, format_selection,
-    x2_time_text,
+    x2_dip_text, x2_time_text,
 )
 from callsbot.prices import prices_from_pairs
 from callsbot.pumpfun import Callout, parse_caller, parse_feed_item, parse_stats
@@ -214,6 +214,34 @@ class FormatTest(unittest.TestCase):
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent <vite>")
         self.assertIn("📈 x2 sur 82 %" + chr(10) + "⏱ Ses x2 arrivent &lt;vite&gt;" + chr(10), text)
         self.assertNotIn("⏱", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW))
+
+    def test_x2_dip_line(self):
+        self.assertEqual(x2_dip_text([], []), "")
+        self.assertEqual(x2_dip_text([10, 20], [10, 20]), "")  # trop peu de recul
+        # La médiane, pas la moyenne : un call tombé de 80 % avant un x2 tardif ne déplace pas le chiffre
+        self.assertEqual(
+            x2_dip_text([5, 12, 80], []),
+            "Avant leur x2, ses calls baissent en général de 12 % sous le prix du call (sur 3 calls montés à x2)",
+        )
+        # Plus de la moitié jamais sous le prix du call : la ligne le dit, avec leur nombre (la moyenne aurait dit 20 %)
+        self.assertEqual(
+            x2_dip_text([0, 0, 0.4, 20, 80], []),
+            "Avant leur x2, ses calls ne repassent en général pas sous le prix du call (3 sur 5 calls montés à x2)",
+        )
+        # Caller trop récent : le chiffre de tous les callers, et le texte le dit
+        self.assertEqual(
+            x2_dip_text([40], [40, 10, 6, 30]),
+            "Avant leur x2, les calls baissent en général de 20 % sous le prix du call (tous callers, 4 calls montés à x2)",
+        )
+        self.assertEqual(
+            x2_dip_text([40], [40, 0, 0, 0]),
+            "Avant leur x2, les calls ne repassent en général pas sous le prix du call (tous callers, 3 sur 4 calls montés à x2)",
+        )
+        text = format_call(
+            "cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent vite", "Avant <leur> x2",
+        )
+        self.assertIn("⏱ Ses x2 arrivent vite" + chr(10) + "📉 Avant &lt;leur&gt; x2" + chr(10), text)
+        self.assertNotIn("📉", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2"))
 
     def test_call_without_token_info_uses_feed_names(self):
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW)

@@ -22,6 +22,88 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-05 : `pumpfun-calls-bot` : baisse habituelle avant le x2, affichée dans chaque call
+
+- **Branche :** `zig/baisse-avant-x2`, posée sur `zig/discord-signaux` (elle-même sur `zig/video-paliers`). Pull request à ouvrir :
+  https://github.com/OffNorth/pump-radar-bots/pull/new/zig/baisse-avant-x2
+- **Auteur :** zig, avec Claude.
+- **État :** sur la branche, pas encore fusionné. **Activé par défaut** (`[message] x2_dip = true`), comme le temps pour faire x2.
+  Le bot de zig tourne avec depuis le 5 octobre à 19 h 21.
+
+### Pourquoi
+Quand le prix recule après un call, savoir de combien les calls de ce caller baissent d'habitude avant de faire x2 aide à décider quoi
+faire : attendre, entrer plus bas, ou couper.
+
+### Ce qui change
+Sous la ligne du temps pour faire x2, une ligne de plus, sous l'une de ces deux formes :
+- `📉 Avant leur x2, ses calls ne repassent en général pas sous le prix du call (6 sur 8 calls montés à x2)` quand plus de la moitié
+  de ses calls montés à x2 ne sont jamais repassés sous le prix du call (à 1 % près, `X2_DIP_NOISE_PCT`) ;
+- `📉 Avant leur x2, ses calls baissent en général de 12 % sous le prix du call (sur 8 calls montés à x2)` sinon.
+
+Comment c'est mesuré :
+- **Par le bot, sur les calls qu'il relaie.** Tant qu'un call n'a pas été relevé à x2, le bot garde le prix le plus bas qu'il a relevé,
+  dans une nouvelle colonne `low_multiple` de la table `calls` (1 = le prix du call, 0,8 = 20 % dessous ; ajoutée toute seule aux bases
+  existantes). Au premier relevé à x2 ou plus, ce plus bas est figé : une rechute après le x2 ne compte pas. La baisse d'un call est
+  l'écart entre ce plus bas et le prix du call ; 0 % si le prix n'a jamais été relevé dessous.
+- **Trop peu de recul sur un caller** (moins de 3 calls mesurés) : le chiffre est celui de tous les callers, et le texte le dit
+  (`… (tous callers, 40 calls montés à x2)`). Moins de 3 au total : pas de ligne.
+- **Les calls relayés avant cette modification ne comptent pas**, même s'ils font x2 plus tard : le bot n'a pas suivi leur début, leur
+  plus bas serait faux. Leur `low_multiple` reste vide (« non mesuré »). Le compte de calls de cette ligne peut donc être plus petit
+  que celui de la ligne du temps pour faire x2.
+
+### Médiane, pas moyenne : ce que montre l'historique de zig
+zig avait demandé la **moyenne** des baisses. Avant de l'afficher, elle a été mesurée sur les calls déjà relayés et montés à x2, avec
+les bougies d'une minute de GeckoTerminal (prix de fin de chaque minute, du call à la minute du x2). Mesure du 5 octobre, sur les
+**25 premiers calls** des 88 montés à x2 (la mesure des autres n'était pas finie au moment d'écrire, GeckoTerminal limitant les requêtes) :
+
+| | Calls | Jamais sous le prix du call | Baisse médiane | Baisse moyenne |
+|---|---|---|---|---|
+| Tous | 25 | 14 | 0 % | 17 % |
+| x2 arrivé en moins d'une heure | 14 | 11 | 0 % | 3 % |
+| x2 arrivé après plus d'une heure | 11 | 3 | 22 % | 34 % |
+
+- **Il y a deux sortes de x2.** Les rapides partent du prix du call et n'y repassent presque jamais. Les lents arrivent des heures après,
+  parfois après une chute de 70 à 80 % (4 calls sur 25) : le token est tombé, puis remonté bien plus tard.
+- **La moyenne (17 %) ne décrit aucun des deux** : aucun call ne baisse « de 17 % ». Afficher « baissent en moyenne de 17 % » aurait fait
+  attendre un repli qui, le plus souvent, ne vient pas. C'est le même piège que pour le temps du x2 (98 min de moyenne, 8 min de médiane).
+- La ligne donne donc la **médiane**, et quand elle vaut 0 elle dit combien de calls ne sont pas repassés sous le prix du call.
+- **Autre mesure faite au passage :** une minute après le call, le prix est déjà, au milieu, 24 % au-dessus du prix du call (le call
+  fait monter le prix). Depuis ce prix-là, plus proche de celui d'un abonné, la baisse avant le x2 est de 21 % au milieu. Voir le
+  deuxième point ci-dessous.
+
+### Ce qu'il faut savoir
+- **Seuls les calls montés à x2 comptent.** Ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre.
+  La ligne ne dit donc **pas** qu'un call qui baisse autant remontera : elle dit de combien ont baissé ceux qui ont fini par faire x2.
+- **C'est compté depuis le prix du call**, comme les paliers, pas depuis le prix auquel un abonné entre. Un abonné achète après le
+  message, souvent plus haut : depuis son prix d'entrée, la baisse est plus forte que ce que dit la ligne (voir la mesure ci-dessus).
+  Compter depuis le prix au moment du message serait plus parlant pour lui ; ce n'est pas fait (il faudrait garder ce prix).
+- **Le prix est relevé toutes les `check_s` secondes (30)** : une chute éclair entre deux relevés n'est pas vue. La vraie baisse a pu
+  être plus forte que le chiffre affiché, jamais plus faible. Sur l'historique, compter les mèches des bougies au lieu des prix de fin de
+  minute fait passer de 14 à 12 calls « jamais sous le prix du call » (sur 25). Une baisse survenue pendant que le bot était arrêté
+  n'est pas vue non plus.
+- **Ça part de zéro** : l'historique n'a pas été recopié dans la base (les bougies d'une minute ne valent pas les relevés du bot). La
+  ligne apparaît après 3 calls relayés depuis cette modification et montés à x2 (quelques heures chez zig), d'abord avec le chiffre de
+  tous les callers.
+- **Les autres lecteurs de `callers.db`** (`abo-bot/abobot/callsinfo.py`, Memebot) nomment leurs colonnes : la nouvelle colonne ne les gêne pas.
+
+### Comment l'annuler
+`x2_dip = false` dans `pumpfun-calls-bot/config.toml`, section `[message]`, puis relancer le bot. La colonne `low_multiple` peut rester.
+
+### Fichiers modifiés
+`callsbot/store.py` (`low_multiple`, `record`, `save_progress`, `x2_dips`), `callsbot/message.py` (`x2_dip_text`, `format_call`),
+`callsbot/bot.py` (`publish`), `callsbot/config.py` et `config.toml` (`x2_dip`), tests (`test_store.py`, `test_message.py`, `test_bot.py`,
+`test_config.py`), `README.md`, `CLAUDE.md`.
+
+### Vérifié, et pas vérifié
+- **Vérifié :** 6 tests nouveaux (plus bas gardé puis figé au x2, call jamais sous son prix compté pour 0, calls sans x2 ou non relayés
+  écartés, ancienne base mise à jour sans compter ses anciens calls, les deux formes de la ligne, réglage). Les deux suites complètes
+  passent (189 tests pour `pumpfun-calls-bot`, 59 pour `abo-bot`). Essai sur une copie de la vraie base de zig (198 calls) : colonne
+  ajoutée, rien d'autre ne bouge. Le bot de zig a redémarré dessus sans erreur.
+- **Pas vérifié :** la ligne dans un vrai message Telegram (elle apparaîtra après 3 x2 mesurés). Les chiffres de l'historique viennent
+  de bougies d'une minute, pas des relevés du bot : ils donnent l'ordre de grandeur, pas ce que la ligne affichera exactement.
+
+---
+
 ## 2026-10-05 : `pumpfun-calls-bot` : une partie des calls d'un caller recopiée dans un salon Discord (option)
 
 - **Branche :** `zig/discord-signaux`, posée sur `zig/video-paliers` (pull request à ouvrir : https://github.com/OffNorth/pump-radar-bots/pull/new/zig/discord-signaux).

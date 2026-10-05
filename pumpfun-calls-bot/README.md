@@ -68,6 +68,8 @@ Un nouveau call :
 ```
 🔔 Nouveau call de cupsey
 📈 x2 sur 82 % de ses 22 calls sur 7 jours
+⏱ Ses x2 arrivent en général en 6 min (sur 8 calls montés à x2)
+📉 Avant leur x2, ses calls ne repassent en général pas sous le prix du call (6 sur 8 calls montés à x2)
 
 $Moose · Justice For The Troy Moose
 6jZ7huKG82w1TrAkGAudCwBKz7LiWL4asVwBgyjCnTxh
@@ -202,6 +204,17 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
   plus tard.
 - **Les paliers sont comptés depuis le prix du call**, pas depuis le prix au moment où le
   message est arrivé dans le channel.
+- **« Avant leur x2, ses calls ne repassent en général pas sous le prix du call (6 sur 8) »**,
+  ou **« … baissent en général de 12 % sous le prix du call »** : pour chaque call relayé qui a
+  fini par faire x2, le bot garde le prix le plus bas qu'il a relevé entre le call et ce x2, et
+  le compare au prix du call. La ligne donne la baisse du call « du milieu » (la moitié baissent
+  moins, l'autre moitié plus) ; quand plus de la moitié ne sont jamais repassés sous le prix du
+  call, elle le dit et donne leur nombre. Trois limites : seuls les calls montés à x2 comptent
+  (ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, n'y sont pas : ce chiffre ne dit
+  pas qu'un call qui baisse autant remontera) ; le prix est relevé toutes les 30 secondes, donc
+  une chute éclair entre deux relevés n'est pas vue et la vraie baisse a pu être plus forte ; et,
+  comme les paliers, c'est compté depuis le prix du call, pas depuis le prix auquel tu serais
+  entré, souvent plus haut.
 - **Le prix est relevé toutes les 30 secondes** : une pointe plus brève peut ne pas
   déclencher d'alerte, et l'alerte arrive jusqu'à une minute après le palier. Lors d'un
   essai, pump.fun affichait un plus haut de ×1,98 sur un call dont le bot n'avait vu que
@@ -248,6 +261,8 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `max_age_min` | Âge au-delà duquel un call n'est plus envoyé (30) |
 | | `min_position_usd` | Ne relayer que les calls où le caller a mis au moins cette somme (0 : tous) |
 | `[message]` | `links` | Les liens sous chaque message ; `{mint}` est remplacé par l'adresse du token |
+| | `x2_time` | `true` : sous le nom du caller, le temps que mettent d'habitude ses calls à faire x2 (médiane, mesurée par le bot) |
+| | `x2_dip` | `true` : dessous, de combien ses calls baissent d'habitude sous le prix du call avant de faire x2 (médiane, mesurée par le bot, voir « Ce que valent ces chiffres ») |
 | `[[accounts]]` | `name`, `wallet` | Comptes toujours suivis, quelle que soit leur réussite (facultatif) |
 
 Un changement de réglage est pris en compte au lancement suivant.

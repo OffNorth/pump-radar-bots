@@ -87,6 +87,13 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
 4. Le message d'un call porte, sous le nom du caller, le **temps habituel pour faire x2** (`x2_time_text` : médiane des calls relayés montés à x2,
    colonne `calls.x2_ts` ; celle de tous les callers tant que ce caller en a moins de 3). C'est une médiane **exprès** : la moyenne est tirée par quelques
    x2 tardifs (98 min contre 8 min mesurés). Ne pas la remplacer par la moyenne sans en parler.
+5. Dessous, la **baisse habituelle avant le x2** (`x2_dip_text`, `[message] x2_dip`) : pour chaque call relayé monté à x2, le plus bas prix relevé
+   entre le call et son premier relevé à x2 (colonne `calls.low_multiple`, 0,8 = 20 % sous le prix du call ; figée au x2), en % sous le prix
+   du call ; médiane du caller, ou de tous tant qu'il a moins de 3 calls mesurés. Quand plus de la moitié ne sont pas repassés sous le prix du
+   call, la ligne le dit et donne leur nombre. C'est une médiane **exprès**, là aussi : zig avait demandé la moyenne, mais elle mélange les x2
+   rapides (presque jamais sous le prix du call) et les x2 arrivés des heures après une chute de 70 à 80 % (chiffres dans `CHANGEMENTS.md`).
+   `low_multiple` vide = « non mesuré » (call relayé avant cette colonne) : ces calls ne comptent pas, exprès.
+   **Ce chiffre ne porte que sur les calls qui ont fait x2** : il ne dit pas qu'un call qui baisse autant remontera. Ne pas le présenter autrement.
 
 ### Image et vidéo des gros paliers (`[alerts] image_from`, `video`)
 À partir de `image_from` (×5), l'alerte part avec une image du call (`card.py`). Avec `video = true` (**désactivé par défaut**), elle part avec une
@@ -232,8 +239,10 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   réglages d'annulation dans `CHANGEMENTS.md`.
 - **2026-10-05** : vidéo à la place de l'image aux gros paliers, en option (`[alerts] video`, désactivée par défaut), branche `zig/video-paliers`.
 - **2026-10-05** : copie d'un call sur 3 du caller « ely » vers un salon Discord, sous le nom de zig, en option (`[discord]`, désactivée par défaut), branche `zig/discord-signaux`.
+- **2026-10-05** : baisse habituelle avant le x2 dans chaque call (`[message] x2_dip`, activée par défaut, colonne `calls.low_multiple`), branche `zig/baisse-avant-x2`.
 - **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
-  toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises.
+  toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises ;
+  la baisse avant le x2 est une médiane (pas la moyenne), comptée depuis le prix du call, et les calls relayés avant sa mise en place n'y entrent pas.
 - **Idées non faites** : essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

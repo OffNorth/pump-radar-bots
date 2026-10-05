@@ -605,6 +605,47 @@ class MilestoneTest(BotCase):
         self.assertIn("Nouveau call", self.sender.sent[-1])
         self.assertNotIn("⏱", self.sender.sent[-1])
 
+    async def test_dip_before_x2_is_measured_and_shown_on_next_calls(self):
+        await self.relayed()
+        for price in (0.0008, 0.0006, 0.0015):  # le prix descend jusqu'à 40 % sous celui du call, puis remonte
+            self.now += 30
+            self.prices.values = {"MintA111pump": price}
+            await self.bot.check_milestones()
+        self.assertEqual(self.store.x2_dips(), [])  # sous x2 : rien à compter
+        self.now += 30
+        self.prices.values = {"MintA111pump": 0.0021}
+        await self.bot.check_milestones()
+        self.assertEqual([round(d, 6) for d in self.store.x2_dips(GOOD.user_id)], [40.0])
+        self.now += 30
+        self.prices.values = {"MintA111pump": 0.0001}  # rechute après le x2 : ne compte pas
+        await self.bot.check_milestones()
+        self.assertEqual([round(d, 6) for d in self.store.x2_dips()], [40.0])
+
+        # Un seul call mesuré : pas encore de quoi afficher une baisse habituelle
+        self.pump.pages = [[call("suivant", 5, mint="MintB111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertNotIn("📉", self.sender.sent[-1])
+        # Trois calls mesurés (40 %, 10 %, 0 %) : le call suivant donne la médiane, sous le temps pour faire x2
+        for i, low in enumerate((0.9, 1.0)):
+            self.store.db.execute(
+                "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status,"
+                " x2_ts, low_multiple) VALUES (?, ?, 'bonCaller', 'w', 'm', 'S', ?, ?, 'envoye', ?, ?)",
+                (f"vieux{i}", GOOD.user_id, NOW - 9000, NOW - 9000, NOW - 8700, low),
+            )
+        self.pump.pages = [[call("encore", 4, mint="MintC111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn(
+            "(sur 3 calls montés à x2)" + chr(10)
+            + "📉 Avant leur x2, ses calls baissent en général de 10 % sous le prix du call (sur 3 calls montés à x2)",
+            self.sender.sent[-1],
+        )
+        self.cfg.x2_dip = False
+        self.pump.pages = [[call("dernier", 3, mint="MintD111pump")]]
+        await self.bot.poll_feed()
+        self.assertIn("⏱", self.sender.sent[-1])
+        self.assertNotIn("📉", self.sender.sent[-1])
+
     async def test_each_milestone_alerts_in_turn(self):
         await self.relayed()
         for price, label in ((0.0025, "×2"), (0.0055, "×5"), (0.011, "×10"), (0.025, "×20")):

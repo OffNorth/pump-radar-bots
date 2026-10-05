@@ -22,6 +22,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.alerts.image_from, 5.0)
         self.assertFalse(cfg.alerts.video)  # la vidéo des gros paliers est un choix : image par défaut
         self.assertTrue(parse_config({"alerts": {"video": True}}, {}).alerts.video)
+        self.assertTrue(cfg.x2_dip)  # la baisse moyenne avant le x2 est affichée par défaut, comme le temps pour faire x2
+        self.assertFalse(parse_config({"message": {"x2_dip": False}}, {}).x2_dip)
         self.assertEqual(cfg.interval_s, 7.5)
         self.assertEqual(cfg.lookup_timeout_s, 2.0)
         self.assertEqual(cfg.accounts, [])
@@ -78,6 +80,7 @@ class ConfigTest(unittest.TestCase):
             {"extension": {"max_per_hour": 0}},
             {"extension": {"port": 80}},
             {"message": {"links": [{"label": "x", "url": "javascript:alert(1)"}]}},
+            {"message": {"x2_dip": "oui"}},
         ):
             with self.assertRaises(ConfigError, msg=str(raw)):
                 parse_config(raw, {})

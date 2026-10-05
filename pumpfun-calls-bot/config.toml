@@ -114,6 +114,16 @@ link_preview = false
 # donc à une minute près). C'est la médiane, et seuls les calls montés à x2 comptent : ce n'est pas une
 # promesse de x2. Tant qu'un caller a moins de 3 calls montés à x2, le chiffre est celui de tous les callers.
 x2_time = true
+# true : sous cette ligne, de combien ses calls baissent d'habitude avant de faire x2, par exemple
+# « Avant leur x2, ses calls baissent en général de 12 % sous le prix du call (sur 8 calls montés à x2) »
+# ou « Avant leur x2, ses calls ne repassent en général pas sous le prix du call (6 sur 8 calls montés à x2) ».
+# Mesuré par le bot : le prix le plus bas relevé entre le call et son premier relevé à x2 ou plus, comparé au
+# prix du call (0 % si le prix n'a jamais été relevé dessous). Le prix est relevé toutes les check_s secondes :
+# une chute éclair entre deux relevés n'est pas vue, la vraie baisse a donc pu être plus forte. C'est la
+# médiane, et seuls les calls montés à x2 comptent : ce n'est pas une promesse de x2, et ça ne dit pas qu'un
+# call qui baisse autant remontera (ceux qui n'ont jamais fait x2 ne sont pas dans ce chiffre). Tant qu'un
+# caller a moins de 3 calls mesurés, le chiffre est celui de tous les callers. false : pas de ligne.
+x2_dip = true
 # Liens placés sous chaque call. {mint} est remplacé par l'adresse du token.
 links = [
     { label = "Terminal", url = "https://trade.padre.gg/trade/solana/{mint}" },

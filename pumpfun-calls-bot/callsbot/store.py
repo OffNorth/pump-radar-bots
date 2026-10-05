@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS calls (
     milestone    REAL NOT NULL DEFAULT 0,
     max_multiple REAL,
     checked_ts   REAL,
-    x2_ts        REAL
+    x2_ts        REAL,
+    low_multiple REAL
 );
 CREATE INDEX IF NOT EXISTS calls_created ON calls (created_ts);
 CREATE TABLE IF NOT EXISTS callers (
@@ -128,9 +129,13 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
         self.db.executescript(SCHEMA)
-        # Base créée avant l'ajout de x2_ts (heure du premier relevé à x2 ou plus) : la colonne est ajoutée
-        if "x2_ts" not in {row[1] for row in self.db.execute("PRAGMA table_info(calls)")}:
-            self.db.execute("ALTER TABLE calls ADD COLUMN x2_ts REAL")
+        # Base créée avant l'ajout de x2_ts (heure du premier relevé à x2 ou plus) ou de low_multiple (plus bas
+        # relevé avant ce x2) : la colonne est ajoutée. Les calls déjà là gardent low_multiple vide (« non mesuré »)
+        # et ne comptent pas dans la baisse moyenne : leur début n'a pas été suivi.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(calls)")}
+        for column in ("x2_ts", "low_multiple"):
+            if column not in columns:
+                self.db.execute(f"ALTER TABLE calls ADD COLUMN {column} REAL")
         self.db.commit()
 
     def close(self):
@@ -156,9 +161,10 @@ class Store:
         return {row[0] for row in rows}
 
     def record(self, callout: Callout, caller: str, status: str, now: float, message_id: int | None = None):
+        # low_multiple part de 1 (le prix du call) : il ne peut que descendre ensuite (save_progress)
         self.db.execute(
             "INSERT OR REPLACE INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts,"
-            " status, message_id, mcap_usd, price_usd, thesis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, message_id, mcap_usd, price_usd, thesis, low_multiple) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0)",
             (
                 callout.id, callout.user_id, caller, callout.wallet, callout.mint, callout.symbol,
                 callout.created_ts, now, status, message_id, callout.mcap_usd, callout.price_usd, callout.thesis,
@@ -190,12 +196,19 @@ class Store:
         """
         Note le multiple relevé et, s'il vient d'être annoncé, le palier atteint. La première fois
         que le prix est relevé à x2 ou plus, l'heure est gardée (x2_ts) : elle donne le temps mis pour faire x2.
+
+        Tant que le call n'a pas été relevé à x2, le plus bas multiple relevé est gardé aussi (low_multiple,
+        0.8 = 20 % sous le prix du call) : il donne la baisse subie avant le x2. Il ne bouge plus ensuite.
+        Un call dont low_multiple est vide (relayé avant que le bot ne garde ce plus bas) le reste : MIN avec
+        une valeur vide donne une valeur vide dans SQLite, et c'est voulu.
         """
         self.db.execute(
             "UPDATE calls SET max_multiple = MAX(COALESCE(max_multiple, 0), ?), checked_ts = ?,"
             " milestone = MAX(milestone, ?),"
-            " x2_ts = CASE WHEN x2_ts IS NULL AND ? >= 2 THEN ? ELSE x2_ts END WHERE callout_id = ?",
-            (multiple, now, milestone or 0.0, multiple, now, callout_id),
+            " x2_ts = CASE WHEN x2_ts IS NULL AND ? >= 2 THEN ? ELSE x2_ts END,"
+            " low_multiple = CASE WHEN x2_ts IS NULL THEN MIN(low_multiple, ?) ELSE low_multiple END"
+            " WHERE callout_id = ?",
+            (multiple, now, milestone or 0.0, multiple, now, multiple, callout_id),
         )
         self.db.commit()
 
@@ -205,6 +218,21 @@ class Store:
         user_id : ceux d'un seul caller ; None : ceux de tous. Les calls restés sous x2 n'y sont pas.
         """
         query = "SELECT x2_ts - created_ts FROM calls WHERE status IN (?, ?) AND x2_ts IS NOT NULL AND x2_ts >= created_ts"
+        params: tuple = (SENT, SHOWN)
+        if user_id is not None:
+            query, params = query + " AND user_id = ?", params + (user_id,)
+        return [row[0] for row in self.db.execute(query, params)]
+
+    def x2_dips(self, user_id: str | None = None) -> list[float]:
+        """
+        Baisse subie par les calls relayés avant leur x2, en % sous le prix du call (0 : jamais relevé sous
+        ce prix ; 25 : relevé jusqu'à 25 % dessous). user_id : ceux d'un seul caller ; None : ceux de tous.
+        Les calls restés sous x2 n'y sont pas, ni ceux dont le plus bas n'a pas été mesuré.
+        """
+        query = (
+            "SELECT MAX(0.0, 1 - low_multiple) * 100 FROM calls"
+            " WHERE status IN (?, ?) AND x2_ts IS NOT NULL AND low_multiple IS NOT NULL"
+        )
         params: tuple = (SENT, SHOWN)
         if user_id is not None:
             query, params = query + " AND user_id = ?", params + (user_id,)

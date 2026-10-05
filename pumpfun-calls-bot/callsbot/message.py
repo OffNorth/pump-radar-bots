@@ -60,7 +60,7 @@ def fmt_age(seconds: float) -> str:
     return f"{days} j {hours} h"
 
 
-# En dessous de ce nombre de calls montés à x2, le temps affiché ne voudrait rien dire
+# En dessous de ce nombre de calls montés à x2, le temps affiché (et la baisse avant le x2) ne voudrait rien dire
 X2_TIME_MIN_CALLS = 3
 
 
@@ -79,6 +79,45 @@ def x2_time_text(own: list[float], everyone: list[float]) -> str:
     if len(everyone) >= X2_TIME_MIN_CALLS:
         return f"Les x2 arrivent en général en {fmt_age(statistics.median(everyone))} (tous callers, {len(everyone)} calls montés à x2)"
     return ""
+
+
+# Baisse avant le x2 : en dessous de ce pourcentage, le prix n'est pas considéré comme repassé sous celui du
+# call (le prix du call vient de pump.fun, les relevés de DexScreener : ils ne tombent pas juste à 1 % près)
+X2_DIP_NOISE_PCT = 1.0
+
+
+def x2_dip_text(own: list[float], everyone: list[float]) -> str:
+    """
+    La ligne « baisse avant le x2 » d'un call. own : baisse subie avant leur x2 par les calls de ce caller,
+    en % sous le prix du call (Store.x2_dips) ; everyone : par ceux de tous les callers (utilisé tant que
+    ce caller en a trop peu). "" si trop peu de recul.
+
+    C'est la médiane (la moitié des calls baissent moins, l'autre moitié plus), pas la moyenne que zig avait
+    demandée. Mesuré le 5 octobre 2026 sur ses calls montés à x2 (bougies d'une minute de GeckoTerminal) :
+    la plupart ne repassent pas sous le prix du call, et quelques-uns chutent de 70 à 80 % puis font x2 des
+    heures plus tard. La moyenne mélange les deux et donne une baisse qu'aucun call ne fait vraiment. Quand
+    plus de la moitié ne sont pas repassés sous le prix du call, la ligne le dit et donne leur nombre.
+
+    Seuls les calls montés à x2 comptent : ce n'est ni une promesse de x2, ni la preuve qu'un call qui baisse
+    autant remontera (ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre).
+    """
+    if len(own) >= X2_TIME_MIN_CALLS:
+        dips, whose, scope = own, "ses", ""
+    elif len(everyone) >= X2_TIME_MIN_CALLS:
+        dips, whose, scope = everyone, "les", "tous callers, "
+    else:
+        return ""
+    median = statistics.median(dips)
+    if median >= X2_DIP_NOISE_PCT:
+        return (
+            f"Avant leur x2, {whose} calls baissent en général de {median:.0f} % sous le prix du call"
+            f" ({scope or 'sur '}{len(dips)} calls montés à x2)"
+        )
+    held = sum(dip < X2_DIP_NOISE_PCT for dip in dips)
+    return (
+        f"Avant leur x2, {whose} calls ne repassent en général pas sous le prix du call"
+        f" ({scope}{held} sur {len(dips)} calls montés à x2)"
+    )
 
 
 def clean_thesis(text: str) -> str:
@@ -230,11 +269,12 @@ def format_tweet(
 
 def format_call(
     caller: str, callout: Callout, token: TokenInfo | None, links: list[Link], now: float, record: str = "",
-    x2_time: str = "",
+    x2_time: str = "", x2_dip: str = "",
 ) -> str:
     """
     Le message d'un nouveau call. record : la réussite du caller, affichée sous son nom.
     x2_time : le temps que mettent d'habitude ses calls à faire x2 (x2_time_text), affiché dessous.
+    x2_dip : de combien ils baissent en moyenne avant ce x2 (x2_dip_text), affiché dessous.
     """
     profile = f"https://pump.fun/profile/{callout.wallet}"
     lines = [f'🔔 <b>Nouveau call de <a href="{esc(profile)}">{esc(caller)}</a></b>']
@@ -242,6 +282,8 @@ def format_call(
         lines.append(f"📈 {esc(record)}")
     if x2_time:
         lines.append(f"⏱ {esc(x2_time)}")
+    if x2_dip:
+        lines.append(f"📉 {esc(x2_dip)}")
     lines.append("")
 
     title = token_title(
