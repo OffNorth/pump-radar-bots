@@ -93,9 +93,9 @@ def x2_dip_text(own: list[float], everyone: list[float]) -> str:
     ce caller en a trop peu). "" si trop peu de recul.
 
     C'est la médiane (la moitié des calls baissent moins, l'autre moitié plus), pas la moyenne que zig avait
-    demandée. Mesuré le 5 octobre 2026 sur ses calls montés à x2 (bougies d'une minute de GeckoTerminal) :
-    la plupart ne repassent pas sous le prix du call, et quelques-uns chutent de 70 à 80 % puis font x2 des
-    heures plus tard. La moyenne mélange les deux et donne une baisse qu'aucun call ne fait vraiment. Quand
+    demandée. Mesuré le 5 octobre 2026 sur 73 de ses calls montés à x2 (bougies d'une minute de GeckoTerminal) :
+    44 ne repassent pas sous le prix du call, et 7 chutent de 65 à 82 % puis font x2, le plus souvent des
+    heures plus tard. La moyenne (13 %) mélange les deux et donne une baisse qu'aucun call ne fait vraiment. Quand
     plus de la moitié ne sont pas repassés sous le prix du call, la ligne le dit et donne leur nombre.
 
     Seuls les calls montés à x2 comptent : ce n'est ni une promesse de x2, ni la preuve qu'un call qui baisse

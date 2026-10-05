@@ -91,7 +91,7 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
    entre le call et son premier relevé à x2 (colonne `calls.low_multiple`, 0,8 = 20 % sous le prix du call ; figée au x2), en % sous le prix
    du call ; médiane du caller, ou de tous tant qu'il a moins de 3 calls mesurés. Quand plus de la moitié ne sont pas repassés sous le prix du
    call, la ligne le dit et donne leur nombre. C'est une médiane **exprès**, là aussi : zig avait demandé la moyenne, mais elle mélange les x2
-   rapides (presque jamais sous le prix du call) et les x2 arrivés des heures après une chute de 70 à 80 % (chiffres dans `CHANGEMENTS.md`).
+   rapides (presque jamais sous le prix du call) et les x2 arrivés des heures après une chute de 65 à 82 % (chiffres dans `CHANGEMENTS.md`).
    `low_multiple` vide = « non mesuré » (call relayé avant cette colonne) : ces calls ne comptent pas, exprès.
    **Ce chiffre ne porte que sur les calls qui ont fait x2** : il ne dit pas qu'un call qui baisse autant remontera. Ne pas le présenter autrement.
 

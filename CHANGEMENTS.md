@@ -52,24 +52,30 @@ Comment c'est mesuré :
   que celui de la ligne du temps pour faire x2.
 
 ### Médiane, pas moyenne : ce que montre l'historique de zig
-zig avait demandé la **moyenne** des baisses. Avant de l'afficher, elle a été mesurée sur les calls déjà relayés et montés à x2, avec
-les bougies d'une minute de GeckoTerminal (prix de fin de chaque minute, du call à la minute du x2). Mesure du 5 octobre, sur les
-**25 premiers calls** des 88 montés à x2 (la mesure des autres n'était pas finie au moment d'écrire, GeckoTerminal limitant les requêtes) :
+zig avait demandé la **moyenne** des baisses. Avant de l'afficher, elle a été mesurée le 5 octobre sur les calls déjà relayés et montés
+à x2, avec les bougies d'une minute de GeckoTerminal (prix de fin de chaque minute, du call à la minute du x2). Sur les 88 calls montés
+à x2, **73 ont pu être mesurés** (pour les 15 autres, GeckoTerminal n'a pas donné de bougies utilisables).
 
 | | Calls | Jamais sous le prix du call | Baisse médiane | Baisse moyenne |
 |---|---|---|---|---|
-| Tous | 25 | 14 | 0 % | 17 % |
-| x2 arrivé en moins d'une heure | 14 | 11 | 0 % | 3 % |
-| x2 arrivé après plus d'une heure | 11 | 3 | 22 % | 34 % |
+| Tous | 73 | 44 | 0 % | 13 % |
+| x2 arrivé en moins d'une heure | 56 | 40 | 0 % | 8 % |
+| dont x2 arrivé en moins de 10 minutes | 41 | 38 | 0 % | moins de 1 % |
+| x2 arrivé après plus d'une heure | 17 | 4 | 22 % | 33 % |
 
-- **Il y a deux sortes de x2.** Les rapides partent du prix du call et n'y repassent presque jamais. Les lents arrivent des heures après,
-  parfois après une chute de 70 à 80 % (4 calls sur 25) : le token est tombé, puis remonté bien plus tard.
-- **La moyenne (17 %) ne décrit aucun des deux** : aucun call ne baisse « de 17 % ». Afficher « baissent en moyenne de 17 % » aurait fait
-  attendre un repli qui, le plus souvent, ne vient pas. C'est le même piège que pour le temps du x2 (98 min de moyenne, 8 min de médiane).
+- **Il y a deux sortes de x2.** Les rapides partent du prix du call et n'y repassent presque jamais (38 sur 41 quand le x2 arrive en
+  moins de 10 minutes). Les lents sont presque tous repassés dessous avant (13 sur 17 quand le x2 arrive après plus d'une heure).
+- **7 calls sur 73 ont chuté de 65 à 82 % avant leur x2.** Cinq d'entre eux n'ont fait x2 que 5 à 28 heures plus tard : le token est
+  tombé, puis remonté bien après. Personne ne « tient » un call pour ce x2-là.
+- **La moyenne (13 %) ne décrit aucun des deux** : presque aucun call ne baisse « de 13 % ». Afficher « baissent en moyenne de 13 % »
+  aurait fait attendre un repli qui, le plus souvent, ne vient pas. C'est le même piège que pour le temps du x2 (98 min de moyenne, 8 min
+  de médiane). (Le message du commit parle de 17 % : c'était la moyenne des 25 premiers calls mesurés.)
 - La ligne donne donc la **médiane**, et quand elle vaut 0 elle dit combien de calls ne sont pas repassés sous le prix du call.
-- **Autre mesure faite au passage :** une minute après le call, le prix est déjà, au milieu, 24 % au-dessus du prix du call (le call
-  fait monter le prix). Depuis ce prix-là, plus proche de celui d'un abonné, la baisse avant le x2 est de 21 % au milieu. Voir le
-  deuxième point ci-dessous.
+- **Les callers ne se ressemblent pas**, la ligne aura donc un sens par caller : cupsey, 6 calls sur 6 jamais sous le prix du call ;
+  thedetective, 11 sur 13 ; ely, 6 sur 12, et les six autres ont baissé de 33 à 72 % avant leur x2 (médiane de ses 12 calls : 17 %).
+- **Autre mesure faite au passage :** une minute après le call, le prix est déjà, au milieu, 30 % au-dessus du prix du call (le call
+  fait monter le prix). Depuis ce prix-là, plus proche de celui d'un abonné, la baisse avant le x2 est de 14 % au milieu (23 % en
+  moyenne). Voir le deuxième point ci-dessous.
 
 ### Ce qu'il faut savoir
 - **Seuls les calls montés à x2 comptent.** Ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre.
@@ -79,7 +85,7 @@ les bougies d'une minute de GeckoTerminal (prix de fin de chaque minute, du call
   Compter depuis le prix au moment du message serait plus parlant pour lui ; ce n'est pas fait (il faudrait garder ce prix).
 - **Le prix est relevé toutes les `check_s` secondes (30)** : une chute éclair entre deux relevés n'est pas vue. La vraie baisse a pu
   être plus forte que le chiffre affiché, jamais plus faible. Sur l'historique, compter les mèches des bougies au lieu des prix de fin de
-  minute fait passer de 14 à 12 calls « jamais sous le prix du call » (sur 25). Une baisse survenue pendant que le bot était arrêté
+  minute fait passer de 44 à 41 calls « jamais sous le prix du call » (sur 73). Une baisse survenue pendant que le bot était arrêté
   n'est pas vue non plus.
 - **Ça part de zéro** : l'historique n'a pas été recopié dans la base (les bougies d'une minute ne valent pas les relevés du bot). La
   ligne apparaît après 3 calls relayés depuis cette modification et montés à x2 (quelques heures chez zig), d'abord avec le chiffre de
