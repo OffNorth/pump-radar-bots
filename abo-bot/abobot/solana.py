@@ -41,12 +41,12 @@ class Rpc:
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise RpcError(f"RPC Solana injoignable ({type(e).__name__})") from None
         except ValueError:
-            raise RpcError(f"réponse du RPC Solana illisible (HTTP {status})") from None
+            raise RpcError(f"unreadable Solana RPC response (HTTP {status})") from None
         if status == 429:
-            raise RpcError("le RPC Solana limite les requêtes")
+            raise RpcError("the Solana RPC is rate limiting")
         if status != 200 or not isinstance(data, dict) or "error" in data:
             detail = (data.get("error") or {}).get("message") if isinstance(data, dict) else ""
-            raise RpcError(f"{method} refusé par le RPC Solana (HTTP {status} {detail or ''})".rstrip())
+            raise RpcError(f"{method} rejected by the Solana RPC (HTTP {status} {detail or ''})".rstrip())
         return data.get("result")
 
     async def signatures(self, address: str, until: str | None = None, limit: int = PAGE) -> list[dict]:
@@ -74,7 +74,7 @@ class Rpc:
         options = {"encoding": "json", "commitment": "finalized", "maxSupportedTransactionVersion": 0}
         tx = await self.call("getTransaction", [signature, options])
         if tx is None:
-            raise RpcError("transaction pas encore disponible")
+            raise RpcError("transaction not available yet")
         meta = tx.get("meta") or {}
         if meta.get("err"):
             return None

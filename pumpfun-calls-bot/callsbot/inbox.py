@@ -135,27 +135,27 @@ class Inbox:
         self.received += 1
         author = handle_of(payload.get("author"))
         if not author or author not in rule.authors:
-            return self._ignore("compte hors de la liste")
+            return self._ignore("account not in the list")
         kind = tweet_kind(payload.get("kind"))
         if kind == "reply" and not rule.replies:
-            return self._ignore("réponse, non relayée")
+            return self._ignore("reply, not relayed")
         if kind == "retweet" and not rule.retweets:
-            return self._ignore("repartage, non relayé")
+            return self._ignore("repost, not relayed")
 
         url = message_url(payload.get("tweet"))
         text = str(payload.get("text") or "").strip()
         tweet_id = str(payload.get("id") or "").strip() or (url.rstrip("/").rsplit("/", 1)[-1] if url else "")
         if not text and not url:
-            return self._ignore("message vide")
+            return self._ignore("empty message")
         key = tweet_id or author + ":" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
         now = self.clock()
         if key in self._busy or self.store.tweet_seen(key):
-            return self._ignore("déjà relayé")
+            return self._ignore("already relayed")
         created = tweet_created_ts(tweet_id, url)
         if created is not None and now - created > rule.max_age_min * 60:
-            return self._ignore(f"message ancien ({fmt_age(now - created)})")
+            return self._ignore(f"old message ({fmt_age(now - created)})")
         if self.store.count_tweets(now - 3600) >= rule.max_per_hour:
-            return self._ignore(f"plafond de {rule.max_per_hour} par heure atteint")
+            return self._ignore(f"limit of {rule.max_per_hour} per hour reached")
 
         self._busy.add(key)
         try:
@@ -176,10 +176,10 @@ class Inbox:
             try:
                 message_id = await self.sender.send(message)
             except SendError as e:
-                log.warning("Message de @%s non envoyé : %s", author, e)
-                return {"ok": False, "result": IGNORED, "reason": f"envoi impossible : {e}"}
+                log.warning("Message from @%s not sent: %s", author, e)
+                return {"ok": False, "result": IGNORED, "reason": f"send failed: {e}"}
             self.store.record_tweet(key, author, now, SHOWN if self.dry else SENT, message_id, text[:1200])
-            log.info("@%s : message relayé (%s)", author, kind)
+            log.info("@%s: message relayed (%s)", author, kind)
             return self._done()
         finally:
             self._busy.discard(key)
@@ -192,31 +192,31 @@ class Inbox:
         mint = str(payload.get("mint") or "")
         self.received += 1
         if not rule.relay_tokens:
-            return self._ignore("relais des tokens désactivé")
+            return self._ignore("token relay disabled")
         if not is_solana_address(mint) or mint in NOT_CALLS:
-            return self._ignore("adresse invalide")
+            return self._ignore("invalid address")
         author = str(payload.get("author") or "").strip()[:60]
         followers = payload.get("followers")
         followers = int(followers) if isinstance(followers, (int, float)) and not isinstance(followers, bool) else None
         # Un auteur dont le nombre d'abonnés n'est pas connu (autre page que J7Tracker) n'est pas écarté
         if followers is not None and followers < rule.min_followers:
-            return self._ignore(f"auteur peu suivi ({followers} abonnés)")
+            return self._ignore(f"author with few followers ({followers})")
         now = self.clock()
         if mint in self._busy:
-            return self._ignore("déjà en cours de traitement")
+            return self._ignore("already being processed")
         last = self.store.last_signal_ts(mint)
         if last is not None and now - last < rule.cooldown_min * 60:
-            return self._ignore(f"déjà relayé il y a {fmt_age(now - last)}")
+            return self._ignore(f"already relayed {fmt_age(now - last)} ago")
         if self.store.count_signals(now - 3600) >= rule.max_per_hour:
-            return self._ignore(f"plafond de {rule.max_per_hour} par heure atteint")
+            return self._ignore(f"limit of {rule.max_per_hour} per hour reached")
 
         self._busy.add(mint)
         try:
             token = await self._token(mint, now)
             if token is None:
-                return self._ignore("pas un token connu")
+                return self._ignore("not a known token")
             if rule.min_mcap_usd and (token.mcap_usd or 0.0) < rule.min_mcap_usd:
-                return self._ignore("capitalisation trop petite")
+                return self._ignore("market cap too small")
             host = str(payload.get("host") or "")
             text = format_signal(
                 host, mint, token, str(payload.get("text") or ""), message_url(payload.get("tweet")),
@@ -225,13 +225,13 @@ class Inbox:
             try:
                 message_id = await self.sender.send(text)
             except SendError as e:
-                log.warning("Token %s repéré sur %s non envoyé : %s", mint, host or "?", e)
-                return {"ok": False, "result": IGNORED, "reason": f"envoi impossible : {e}"}
+                log.warning("Token %s spotted on %s not sent: %s", mint, host or "?", e)
+                return {"ok": False, "result": IGNORED, "reason": f"send failed: {e}"}
             self.store.record_signal(
                 mint, host, now, SHOWN if self.dry else SENT, message_id, token.symbol,
                 str(payload.get("text") or "")[:1200], author,
             )
-            log.info("%s : token %s (%s) relayé, vu chez %s", host or "extension", token.symbol or "?", mint, author or "?")
+            log.info("%s: token %s (%s) relayed, seen at %s", host or "extension", token.symbol or "?", mint, author or "?")
             return {**self._done(), "symbol": f"${token.symbol}" if token.symbol else mint[:6]}
         finally:
             self._busy.discard(mint)
@@ -267,9 +267,9 @@ def create_app(inbox: Inbox) -> web.Application:
         origin = request.headers.get("Origin", "")
         # Une page web a une origine http(s) : seule l'extension (ou un programme local, sans origine) passe
         if origin and not origin.startswith("chrome-extension://"):
-            return _json(request, {"ok": False, "error": "origine refusée"}, 403)
+            return _json(request, {"ok": False, "error": "origin refused"}, 403)
         if request.remote not in LOOPBACK:
-            return _json(request, {"ok": False, "error": "réservé à cet ordinateur"}, 403)
+            return _json(request, {"ok": False, "error": "restricted to this computer"}, 403)
         if request.method == "OPTIONS":
             return web.Response(status=204, headers=_cors(request))
         if request.method == "POST" and request.content_type != "application/json":
@@ -320,7 +320,7 @@ async def start_inbox(inbox: Inbox) -> web.AppRunner | None:
         await web.TCPSite(runner, "127.0.0.1", port).start()
     except OSError as e:
         await runner.cleanup()
-        log.warning("Extension Chrome : port %s indisponible (%s), les messages de l'extension ne seront pas reçus", port, e)
+        log.warning("Chrome extension: port %s unavailable (%s), messages from the extension will not be received", port, e)
         return None
-    log.info("Extension Chrome : en écoute sur 127.0.0.1:%s, %d comptes suivis", port, len(inbox.cfg.extension.authors))
+    log.info("Chrome extension: listening on 127.0.0.1:%s, %d accounts followed", port, len(inbox.cfg.extension.authors))
     return runner

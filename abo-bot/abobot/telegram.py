@@ -72,7 +72,7 @@ class Telegram:
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 raise TelegramError(f"Telegram injoignable ({type(e).__name__})") from None
             except ValueError:
-                raise TelegramError("réponse de Telegram illisible") from None
+                raise TelegramError("unreadable Telegram response") from None
 
             if status == 200 and isinstance(data, dict) and data.get("ok"):
                 return data.get("result")
@@ -83,8 +83,8 @@ class Telegram:
                     log.warning("Telegram demande d'attendre %.0f s", wait)
                     await asyncio.sleep(wait + 0.5)
                     continue
-            raise TelegramError(f"{method} refusé (HTTP {status} : {description})", status, description)
-        raise TelegramError("Telegram limite les envois", 429)
+            raise TelegramError(f"{method} rejected (HTTP {status}: {description})", status, description)
+        raise TelegramError("Telegram is rate limiting", 429)
 
     async def updates(self, offset: int) -> list[dict]:
         payload = {"offset": offset, "timeout": POLL_S, "allowed_updates": UPDATES}

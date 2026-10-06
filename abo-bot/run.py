@@ -49,12 +49,12 @@ def acquire_lock(path):
 def missing_rights(member: dict, chat_type: str) -> list[str]:
     """Droits d'administrateur qui manquent au bot pour faire son travail."""
     if member.get("status") != "administrator":
-        return ["le bot n'est pas administrateur"]
+        return ["the bot is not an administrator"]
     missing = []
     if not member.get("can_restrict_members"):
-        missing.append("bannir des utilisateurs")
+        missing.append("ban users")
     if not member.get("can_invite_users"):
-        missing.append("inviter des utilisateurs par lien")
+        missing.append("invite users by link")
     return missing
 
 
@@ -72,29 +72,29 @@ async def check(cfg: Config) -> int:
         try:
             await bot.setup()
             print(f"Bot        : @{bot.username}")
-            print(f"Groupe     : {bot.chat_title} ({bot.chat_type}), {len(bot.admins)} administrateurs exemptés")
+            print(f"Group      : {bot.chat_title} ({bot.chat_type}), {len(bot.admins)} exempt administrators")
             missing = await bot_rights(tg, bot)
             if missing:
                 ok = False
-                print("Droits     : IL MANQUE : " + ", ".join(missing))
+                print("Rights     : MISSING: " + ", ".join(missing))
             else:
-                print("Droits     : bannir et inviter, c'est bon")
+                print("Rights     : ban and invite, all good")
             if bot.public:
                 ok = False
-                print(f"Accès      : PUBLIC (@ visible) : tout le monde lit sans payer. Passe le {bot.place} en privé.")
+                print(f"Access     : PUBLIC (@ visible): everyone reads without paying. Make the {bot.place} private.")
         except TelegramError as e:
             ok = False
-            print(f"Telegram   : ÉCHEC : {e}")
+            print(f"Telegram   : FAILED: {e}")
         try:
             balance = await rpc.balance(cfg.wallet)
             print(f"Wallet     : {cfg.wallet} ({fmt_sol(balance)} SOL)")
         except RpcError as e:
             ok = False
-            print(f"Wallet     : ÉCHEC : {e}")
-    print(f"Essai      : {fmt_days(cfg.trial_days)}" if cfg.trial_days else "Essai      : aucun")
+            print(f"Wallet     : FAILED: {e}")
+    print(f"Trial      : {fmt_days(cfg.trial_days)}" if cfg.trial_days else "Trial      : none")
     for plan in cfg.plans:
-        print(f"Formule    : {plan.label} = {fmt_sol(plan.lamports)} SOL ({fmt_days(plan.days)})")
-    print("\nTout est prêt : lance start.bat." if ok else "\nÀ corriger avant de lancer le bot.")
+        print(f"Plan       : {plan.label} = {fmt_sol(plan.lamports)} SOL ({fmt_days(plan.days)})")
+    print("\nAll set: run start.bat." if ok else "\nFix this before starting the bot.")
     return 0 if ok else 1
 
 
@@ -107,9 +107,9 @@ async def poll_updates(bot: Bot, tg: Telegram, store: Store):
             if e.bad_token:
                 raise
             if e.conflict:
-                log.warning("Un autre programme lit les messages de ce bot (channels.bat du bot des calls ?) : nouvel essai dans 15 s")
+                log.warning("Another program is reading this bot's messages (channels.bat of the calls bot?): retrying in 15 s")
             else:
-                log.warning("Lecture des messages : %s", e)
+                log.warning("Reading messages: %s", e)
             await asyncio.sleep(15 if e.conflict else 5)
             continue
         for update in updates:
@@ -117,7 +117,7 @@ async def poll_updates(bot: Bot, tg: Telegram, store: Store):
             try:
                 await bot.handle(update)
             except Exception:
-                log.exception("Message non traité")
+                log.exception("Message not processed")
             store.set("update_offset", str(offset))
 
 
@@ -142,20 +142,20 @@ async def run_bot(cfg: Config) -> int:
                 await bot.setup()
                 missing = await bot_rights(tg, bot)
             except TelegramError as e:
-                log.error("Démarrage impossible : %s. Lance verifier.bat pour le détail.", e)
+                log.error("Cannot start: %s. Run verifier.bat for details.", e)
                 return 2
             if missing:
-                log.error("Il manque des droits au bot dans le groupe : %s", ", ".join(missing))
+                log.error("The bot is missing rights in the group: %s", ", ".join(missing))
             if bot.public:
-                log.error("Le %s est public : tout le monde peut le lire sans payer. Passe-le en privé.", bot.place)
+                log.error("The %s is public: everyone can read it without paying. Make it private.", bot.place)
             log.info(
-                "@%s garde « %s » : essai de %s, %d formule(s), %d administrateurs exemptés",
+                "@%s guards \"%s\": trial of %s, %d plan(s), %d exempt administrators",
                 bot.username, bot.chat_title, fmt_days(cfg.trial_days), len(cfg.plans), len(bot.admins),
             )
             await asyncio.gather(
                 poll_updates(bot, tg, store),
-                every(SWEEP_S, "Ronde des accès", bot.sweep),
-                every(cfg.check_s, "Lecture des paiements", bot.check_payments),
+                every(SWEEP_S, "Access sweep", bot.sweep),
+                every(cfg.check_s, "Payment reading", bot.check_payments),
             )
     finally:
         store.close()
@@ -163,9 +163,9 @@ async def run_bot(cfg: Config) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Portier d'un groupe Telegram payant")
-    parser.add_argument("--config", default=None, help="chemin du fichier de configuration (défaut : config.toml)")
-    parser.add_argument("--check", action="store_true", help="vérifie le réglage sans rien changer")
+    parser = argparse.ArgumentParser(description="Gatekeeper of a paid Telegram group")
+    parser.add_argument("--config", default=None, help="path to the configuration file (default: config.toml)")
+    parser.add_argument("--check", action="store_true", help="check the setup without changing anything")
     args = parser.parse_args()
 
     for stream in (sys.stdout, sys.stderr):
@@ -174,7 +174,7 @@ def main() -> int:
     try:
         cfg = load_config(args.config)
     except ConfigError as e:
-        print(f"Erreur de configuration : {e}")
+        print(f"Configuration error: {e}")
         return 2
 
     try:
@@ -182,13 +182,13 @@ def main() -> int:
             return asyncio.run(check(cfg))
         lock = acquire_lock(cfg.db_path.with_name("bot.lock"))
         if lock is None:
-            print("Le bot tourne déjà (une autre fenêtre est ouverte) : celle-ci ne fait rien.")
+            print("The bot is already running (another window is open): this one does nothing.")
             return 1
         setup_logging(cfg.log_path)
         try:
             return asyncio.run(run_bot(cfg))
         except Exception:
-            log.exception("Arrêt sur une erreur inattendue")
+            log.exception("Stopped on an unexpected error")
             return 1
     except KeyboardInterrupt:
         return 0

@@ -22,7 +22,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         self.clock = NOW
         self.tg, self.rpc, self.store = FakeTelegram(), FakeRpc(), Store(":memory:")
         self.cfg = Config(
-            plans=[Plan("1 mois", 30.0, LAMPORTS_PER_SOL)], wallet=WALLET, trial_deposit_lamports=DEPOSIT
+            plans=[Plan("1 month", 30.0, LAMPORTS_PER_SOL)], wallet=WALLET, trial_deposit_lamports=DEPOSIT
         )
         self.bot = Bot(self.cfg, self.tg, self.rpc, self.store, now=lambda: self.clock)
         await self.bot.setup()
@@ -52,7 +52,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         self.tg.present.add(100)
         await self.bot.handle(joined(ALICE))
         self.assertEqual(self.tg.methods("banChatMember")[0]["user_id"], 100)
-        self.assertIn("pas encore d'accès", self.tg.texts(100)[-1])
+        self.assertIn("don't have access yet", self.tg.texts(100)[-1])
         self.assertEqual(self.tg.sent[-1][2][0][0]["callback_data"], "trial")
 
     async def test_deposit_order_has_unique_amount_and_is_reused(self):
@@ -71,16 +71,16 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((m.trial_used, m.paid, m.until), (1, 0, NOW + 7 * DAY_S))
         self.assertEqual(m.credit_lamports, DEPOSIT)
         _, text, buttons = next(row for row in reversed(self.tg.sent) if row[0] == 100)  # dernier message à Alice
-        self.assertIn("essai est activé", text)
+        self.assertIn("trial is active", text)
         self.assertEqual(buttons[0][0]["url"], "https://t.me/+lien1")
-        self.assertTrue(any("Dépôt d'essai" in t for t in self.tg.texts(1)))  # le propriétaire est prévenu
+        self.assertTrue(any("Trial deposit" in t for t in self.tg.texts(1)))  # le propriétaire est prévenu
 
     async def test_first_subscription_is_reduced_by_the_deposit_once(self):
         await self.deposit(ALICE, "dep1")
         await self.bot.handle(click(ALICE, "plan:0"))
         lamports = self.store.pending_order(100).lamports
         self.assertEqual(lamports, LAMPORTS_PER_SOL - DEPOSIT + AMOUNT_STEP)
-        self.assertIn("déjà déduit", self.tg.texts(100)[-1])
+        self.assertIn("already deducted", self.tg.texts(100)[-1])
         self.rpc.add("sub1", lamports, sender="Sender111")
         await self.bot.check_payments()
         m = self.store.member(100)
@@ -91,7 +91,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.pending_order(100).lamports, LAMPORTS_PER_SOL + AMOUNT_STEP)
 
     async def test_deposit_is_not_deducted_twice_through_two_orders(self):
-        self.cfg.plans.append(Plan("3 mois", 90.0, 3 * LAMPORTS_PER_SOL))
+        self.cfg.plans.append(Plan("3 months", 90.0, 3 * LAMPORTS_PER_SOL))
         await self.deposit(ALICE, "dep1")
         await self.bot.handle(click(ALICE, "plan:0"))
         one = self.store.pending_order(100).lamports
@@ -105,7 +105,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         self.rpc.add("sub2", three, sender="Sender111")
         await self.bot.check_payments()
         self.assertEqual(self.store.member(100).until, until)
-        self.assertIn("aucune commande", self.tg.texts(1)[-1])
+        self.assertIn("matches no order", self.tg.texts(1)[-1])
         # Redemandée, la formule est au plein tarif, sur un montant jamais donné
         await self.bot.handle(click(ALICE, "plan:1"))
         self.assertEqual(self.store.pending_order(100).lamports, 3 * LAMPORTS_PER_SOL + AMOUNT_STEP)
@@ -120,8 +120,8 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         await self.deposit(BOB, "dep2", sender="WalletA")
         bob = self.store.member(200)
         self.assertEqual((bob.trial_used, bob.until, bob.credit_lamports), (0, 0, 0))
-        self.assertIn("déjà été utilisé", self.tg.texts(200)[-1])
-        self.assertTrue(any("refusé" in t and "WalletA" in t for t in self.tg.texts(1)))
+        self.assertIn("already been used", self.tg.texts(200)[-1])
+        self.assertTrue(any("refused" in t and "WalletA" in t for t in self.tg.texts(1)))
         self.assertEqual(self.store.revenue()[0], 1)  # seul le premier dépôt est attribué
         # Un autre wallet reste accepté
         await self.deposit(BOB, "dep3", sender="WalletB")
@@ -131,7 +131,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
         await self.deposit(ALICE, "dep1", sender="WalletA")
         await self.bot.handle(click(ALICE, "trial"))  # déjà eu l'essai : on lui montre les formules
         self.assertIsNone(self.store.pending_order(100))
-        self.assertIn("Formules pour", self.tg.texts(100)[-1])
+        self.assertIn("Plans for", self.tg.texts(100)[-1])
 
     async def test_expiry_then_plans_not_deposit(self):
         await self.deposit(ALICE, "dep1")
@@ -149,7 +149,7 @@ class DepositTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_admin_offrir_works_without_deposit(self):
         await self.bot.handle(private(ALICE, "/start"))
-        await self.bot.handle(private({"id": 1, "first_name": "Chef"}, "/offrir 100 30"))
+        await self.bot.handle(private({"id": 1, "first_name": "Chef"}, "/gift 100 30"))
         self.assertEqual(self.store.member(100).until, NOW + 30 * DAY_S)
 
 
@@ -177,7 +177,7 @@ class DepositStoreTest(unittest.TestCase):
 
 
 class DepositConfigTest(unittest.TestCase):
-    RAW = {"plans": [{"label": "1 mois", "days": 30, "sol": 1.0}], "payment": {"wallet": WALLET}}
+    RAW = {"plans": [{"label": "1 month", "days": 30, "sol": 1.0}], "payment": {"wallet": WALLET}}
 
     def parse(self, deposit):
         return parse_config({**self.RAW, "access": {"trial_deposit_sol": deposit}}, {})

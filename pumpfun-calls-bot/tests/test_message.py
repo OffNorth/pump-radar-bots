@@ -123,10 +123,10 @@ class JudgeTest(unittest.TestCase):
     def test_verdicts(self):
         good = judge(parse_stats(STATS, "weekly"), self.RULE)
         self.assertTrue(good.good)
-        self.assertEqual(good.reason, "x2 sur 82 % de ses 22 calls sur 7 jours")
+        self.assertEqual(good.reason, "x2 on 82% of its 22 calls over 7 days")
         weak = judge(parse_stats({"weekly": {"calloutsWithMultiple": 40, "twoXPercent": 30}}, "weekly"), self.RULE)
         self.assertFalse(weak.good)
-        self.assertIn("minimum 50 %", weak.reason)
+        self.assertIn("minimum 50%", weak.reason)
         few = judge(parse_stats({"weekly": {"calloutsWithMultiple": 2, "twoXPercent": 100}}, "weekly"), self.RULE)
         self.assertFalse(few.good)
         self.assertFalse(judge(None, self.RULE).good)
@@ -140,14 +140,14 @@ class JudgeTest(unittest.TestCase):
         rule = Selection(min_calls=5, min_x2_pct=60, month_min_calls=10, month_min_x2_pct=50)
         ok = judge(week, rule, month(100, 78))
         self.assertTrue(ok.good)
-        self.assertEqual(ok.reason, "x2 sur 82 % de ses 22 calls sur 7 jours · 78 % sur 30 jours (100 calls)")
+        self.assertEqual(ok.reason, "x2 on 82% of its 22 calls over 7 days · 78% over 30 days (100 calls)")
         weak_month = judge(week, rule, month(100, 40))
         self.assertFalse(weak_month.good)
-        self.assertIn("40 % sur 30 jours", weak_month.reason)
-        self.assertIn("minimum 50 %", weak_month.reason)
+        self.assertIn("40% over 30 days", weak_month.reason)
+        self.assertIn("minimum 50%", weak_month.reason)
         young = judge(week, rule, month(8, 100))
         self.assertFalse(young.good)
-        self.assertIn("8 calls sur 30 jours", young.reason)
+        self.assertIn("8 calls over 30 days", young.reason)
         # Mois inconnu : on ne retire personne sur un trou de données
         self.assertTrue(judge(week, rule, None).good)
         # Mois désactivé
@@ -189,30 +189,30 @@ class FormatTest(unittest.TestCase):
             name="Justice For The Troy Moose", symbol="Moose", mcap_usd=84006.0, price_usd=0.0000863713,
             liquidity_usd=12731.0, holders=1362, created_ts=NOW - 5000, launchpad="pump.fun", graduated=True,
         )
-        text = format_call("cupsey", callout, token, LINKS, NOW, "x2 sur 82 % de ses 22 calls sur 7 jours")
-        self.assertIn(f'Nouveau call de <a href="https://pump.fun/profile/{WALLET}">cupsey</a>', text)
-        self.assertIn("📈 x2 sur 82 % de ses 22 calls sur 7 jours", text)
+        text = format_call("cupsey", callout, token, LINKS, NOW, "x2 on 82% of its 22 calls over 7 days")
+        self.assertIn(f'New call from <a href="https://pump.fun/profile/{WALLET}">cupsey</a>', text)
+        self.assertIn("📈 x2 on 82% of its 22 calls over 7 days", text)
         self.assertIn("<b>$Moose</b> · Justice For The Troy Moose", text)
         self.assertIn(f"<code>{MINT}</code>", text)
-        self.assertIn("Mcap au call : <b>$81.2K</b>", text)
-        self.assertIn("Mcap actuelle : $84.0K (×1.03)", text)
-        self.assertIn("1 362 détenteurs", text)
-        self.assertIn("Migré", text)
+        self.assertIn("Mcap at call: <b>$81.2K</b>", text)
+        self.assertIn("Current mcap: $84.0K (×1.03)", text)
+        self.assertIn("1,362 holders", text)
+        self.assertIn("Migrated", text)
         self.assertIn(f'<a href="https://pump.fun/coin/{MINT}">pump.fun</a>', text)
-        self.assertIn("Call posté il y a 1 min", text)
+        self.assertIn("Call posted 1 min ago", text)
 
     def test_x2_time_line(self):
         self.assertEqual(x2_time_text([], []), "")
         self.assertEqual(x2_time_text([60, 90], [60, 90]), "")  # trop peu de recul
         # La médiane, pas la moyenne : un x2 arrivé après 10 heures ne déplace pas le chiffre
-        self.assertEqual(x2_time_text([120, 360, 36000], []), "Ses x2 arrivent en général en 6 min (sur 3 calls montés à x2)")
+        self.assertEqual(x2_time_text([120, 360, 36000], []), "Their x2s usually come within 6 min (across 3 calls that hit x2)")
         # Caller trop récent : le chiffre de tous les callers, et le texte le dit
         self.assertEqual(
             x2_time_text([120], [120, 480, 600, 7200]),
-            "Les x2 arrivent en général en 9 min (tous callers, 4 calls montés à x2)",
+            "x2s usually come within 9 min (all callers, 4 calls that hit x2)",
         )
-        text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent <vite>")
-        self.assertIn("📈 x2 sur 82 %" + chr(10) + "⏱ Ses x2 arrivent &lt;vite&gt;" + chr(10), text)
+        text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 on 82%", "Their x2s arrive <vite>")
+        self.assertIn("📈 x2 on 82%" + chr(10) + "⏱ Their x2s arrive &lt;vite&gt;" + chr(10), text)
         self.assertNotIn("⏱", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW))
 
     def test_x2_dip_line(self):
@@ -221,33 +221,33 @@ class FormatTest(unittest.TestCase):
         # La médiane, pas la moyenne : un call tombé de 80 % avant un x2 tardif ne déplace pas le chiffre
         self.assertEqual(
             x2_dip_text([5, 12, 80], []),
-            "Avant leur x2, ses calls baissent en général de 12 % sous le prix du call (sur 3 calls montés à x2)",
+            "Before their x2, their calls usually dip 12% below the call price (across 3 calls that hit x2)",
         )
         # Plus de la moitié jamais sous le prix du call : la ligne le dit, avec leur nombre (la moyenne aurait dit 20 %)
         self.assertEqual(
             x2_dip_text([0, 0, 0.4, 20, 80], []),
-            "Avant leur x2, ses calls ne repassent en général pas sous le prix du call (3 sur 5 calls montés à x2)",
+            "Before their x2, their calls usually don't drop below the call price (3 of 5 calls that hit x2)",
         )
         # Caller trop récent : le chiffre de tous les callers, et le texte le dit
         self.assertEqual(
             x2_dip_text([40], [40, 10, 6, 30]),
-            "Avant leur x2, les calls baissent en général de 20 % sous le prix du call (tous callers, 4 calls montés à x2)",
+            "Before their x2, the calls usually dip 20% below the call price (all callers, 4 calls that hit x2)",
         )
         self.assertEqual(
             x2_dip_text([40], [40, 0, 0, 0]),
-            "Avant leur x2, les calls ne repassent en général pas sous le prix du call (tous callers, 3 sur 4 calls montés à x2)",
+            "Before their x2, the calls usually don't drop below the call price (all callers, 3 of 4 calls that hit x2)",
         )
         text = format_call(
-            "cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent vite", "Avant <leur> x2",
+            "cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 on 82%", "Their x2s arrive vite", "Avant <leur> x2",
         )
-        self.assertIn("⏱ Ses x2 arrivent vite" + chr(10) + "📉 Avant &lt;leur&gt; x2" + chr(10), text)
-        self.assertNotIn("📉", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2"))
+        self.assertIn("⏱ Their x2s arrive vite" + chr(10) + "📉 Avant &lt;leur&gt; x2" + chr(10), text)
+        self.assertNotIn("📉", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 on 82%", "Their x2s"))
 
     def test_call_without_token_info_uses_feed_names(self):
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW)
         self.assertIn("<b>$Moose</b> · Justice For The Troy Moose", text)
-        self.assertIn("Mcap au call", text)
-        self.assertNotIn("Mcap actuelle", text)
+        self.assertIn("Mcap at call", text)
+        self.assertNotIn("Current mcap", text)
         self.assertNotIn("📈", text)
 
     def test_html_escaped(self):
@@ -259,14 +259,14 @@ class FormatTest(unittest.TestCase):
 
     def test_late_call_flagged(self):
         callout = Callout("id", WALLET, MINT, NOW - 20 * 60, "", 1000.0, None, None)
-        self.assertIn("⚠️ Call posté il y a 20 min", format_call("cupsey", callout, None, LINKS, NOW))
+        self.assertIn("⚠️ Call posted 20 min ago", format_call("cupsey", callout, None, LINKS, NOW))
 
     def test_milestone(self):
         call = TrackedCall("id", "cupsey", MINT, "Moose", NOW - 8040, 321, 81195.0, 0.0000834766, 2.0)
         text = format_milestone(call, 5.0, 5.08, LINKS, NOW)
-        self.assertIn("🚀 <b>×5 atteint</b> · <b>$Moose</b>", text)
-        self.assertIn("Call de cupsey, il y a 2 h 14", text)
-        self.assertIn("Mcap au call $81.2K → 📊 $412.5K (×5.08)", text)
+        self.assertIn("🚀 <b>×5 reached</b> · <b>$Moose</b>", text)
+        self.assertIn("Call by cupsey, 2 h 14 ago", text)
+        self.assertIn("Mcap at call $81.2K → 📊 $412.5K (×5.08)", text)
         self.assertIn(f"<code>{MINT}</code>", text)
 
     def test_selection_summary(self):
@@ -275,28 +275,28 @@ class FormatTest(unittest.TestCase):
             CallerRow("u2", "W2", "thedetective", 6, True, "", 73, 82.0, 3.1),
         ]
         text = format_selection(rows, 50, Selection())
-        self.assertIn("Bons callers : 2 retenus sur 50", text)
-        self.assertIn("x2 sur au moins 60 % des calls, 5 calls minimum sur 7 jours", text)
-        self.assertIn("et au moins 50 % sur 30 jours (10 calls minimum)", text)
+        self.assertIn("Good callers: 2 selected out of 50", text)
+        self.assertIn("x2 on at least 60% of calls, minimum 5 calls over 7 days", text)
+        self.assertIn("and at least 50% over 30 days (minimum 10 calls)", text)
         no_month = format_selection(rows, 50, Selection(check_month=False))
-        self.assertNotIn("30 jours", no_month)
-        self.assertIn("1. <b>cupsey</b> · 82 % de x2 · 22 calls", text)
+        self.assertNotIn("30 days", no_month)
+        self.assertIn("1. <b>cupsey</b> · 82% x2 · 22 calls", text)
         self.assertIn("6. <b>thedetective</b>", text)
-        self.assertIn("Aucun caller", format_selection([], 50, Selection()))
+        self.assertIn("No caller", format_selection([], 50, Selection()))
 
     def test_long_selection_summary_fits_in_one_message(self):
         rows = [CallerRow(f"u{i}", "W", f"caller_avec_un_nom_long_{i}", i, True, "", 20, 60.0, 2.0) for i in range(200)]
         text = format_selection(rows, 200, Selection())
         self.assertLess(len(text), 4096)
-        self.assertIn("… et 160 autres", text)
+        self.assertIn("… and 160 more", text)
 
     def test_change_announcements(self):
-        added = format_change("cupsey", WALLET, ADDED, "x2 sur 82 % de ses 22 calls sur 7 jours")
+        added = format_change("cupsey", WALLET, ADDED, "x2 on 82% of its 22 calls over 7 days")
         self.assertIn("➕", added)
-        self.assertIn("ajouté aux bons callers", added)
-        removed = format_change("cupsey", WALLET, REMOVED, "x2 sur 30 % de ses 22 calls sur 7 jours (minimum 50 %)")
+        self.assertIn("added to the good callers", added)
+        removed = format_change("cupsey", WALLET, REMOVED, "x2 on 30% de ses 22 calls sur 7 jours (minimum 50%)")
         self.assertIn("➖", removed)
-        self.assertIn("minimum 50 %", removed)
+        self.assertIn("minimum 50%", removed)
 
 
 if __name__ == "__main__":

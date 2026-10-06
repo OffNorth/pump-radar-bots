@@ -69,16 +69,16 @@ def card_maker(session, video: bool = False):
         from callsbot.card import CardMaker
         from callsbot.video import Film, find_ffmpeg
     except ImportError:
-        log.warning("Pillow n'est pas installé : alertes sans image. Pour l'installer : %s", INSTALL)
+        log.warning("Pillow is not installed: alerts without an image. To install it: %s", INSTALL)
         return None
     film = None
     if video:
         ffmpeg = find_ffmpeg()
         if ffmpeg:
             film = Film(ffmpeg)
-            log.info("Alertes des gros paliers en vidéo (%.1f s, ffmpeg trouvé)", film.duration_s)
+            log.info("Big-milestone alerts as video (%.1f s, ffmpeg found)", film.duration_s)
         else:
-            log.warning("ffmpeg n'est pas installé : alertes avec l'image, sans vidéo. Pour l'installer : %s", INSTALL)
+            log.warning("ffmpeg is not installed: alerts with the image, no video. To install it: %s", INSTALL)
     return CardMaker(MarketData(session), film=film)
 
 
@@ -90,14 +90,14 @@ def discord_mirror(cfg: Config, session, store, dry: bool):
     if not cfg.discord.enabled:
         return None
     if not cfg.discord_webhook_url:
-        log.warning("[discord] est activé mais DISCORD_WEBHOOK_URL est vide dans .env : rien ne part sur Discord")
+        log.warning("[discord] is enabled but DISCORD_WEBHOOK_URL is empty in .env: nothing is sent to Discord")
         return None
     if dry:
-        log.info("Discord : rien n'est envoyé tant que les calls ne partent pas sur Telegram")
+        log.info("Discord: nothing is sent while calls are not going out on Telegram")
         return None
     rule = cfg.discord
     log.info(
-        "Discord : 1 call sur %d de %s recopié sous le nom « %s »", rule.every, ", ".join(rule.callers), rule.username
+        "Discord: 1 call in %d from %s copied under the name \"%s\"", rule.every, ", ".join(rule.callers), rule.username
     )
     return Mirror(rule, Discord(session, cfg.discord_webhook_url, rule.username, rule.avatar_url), store, cfg.links)
 
@@ -112,17 +112,17 @@ async def preview_card(cfg: Config, video: bool = False) -> int:
         from callsbot.card import MASCOT, Scene, card_data
         from callsbot.video import Film, VideoError, find_ffmpeg
     except ImportError:
-        print(f"Pillow n'est pas installé : {INSTALL}")
+        print(f"Pillow is not installed: {INSTALL}")
         return 1
     film = None
     if video:
         ffmpeg = find_ffmpeg()
         if not ffmpeg:
-            print(f"ffmpeg n'est pas installé : {INSTALL}")
+            print(f"ffmpeg is not installed: {INSTALL}")
             return 1
         film = Film(ffmpeg)
     if not cfg.db_path.exists():
-        print("Le bot n'a pas encore tourné : aucun call à dessiner.")
+        print("The bot has not run yet: no call to draw.")
         return 1
     store = Store(cfg.db_path)
     try:
@@ -132,7 +132,7 @@ async def preview_card(cfg: Config, video: bool = False) -> int:
     finally:
         store.close()
     if best is None:
-        print("Aucun call relayé n'a encore de prix relevé : relance cette commande plus tard.")
+        print("No relayed call has a recorded price yet: run this command again later.")
         return 1
     call, multiple = best
     async with aiohttp.ClientSession() as session:
@@ -155,11 +155,11 @@ async def preview_card(cfg: Config, video: bool = False) -> int:
         try:
             clip = await asyncio.to_thread(lambda: film.shoot(Scene(data, MASCOT, film.moments)))
         except VideoError as e:
-            print(f"Vidéo impossible : {e}")
+            print(f"Video failed: {e}")
             return 1
         path = save_card(clip, "apercu", ".mp4")
-        print(f"Vidéo de {film.duration_s:.1f} s, {len(clip) / 1024:.0f} Ko, fabriquée en {time.perf_counter() - started:.1f} s")
-    print(f"Aperçu : call de {call.caller} sur ${call.symbol} (×{multiple:.2f}), {len(market.candles)} bougies\n{path}")
+        print(f"Video of {film.duration_s:.1f} s, {len(clip) / 1024:.0f} KB, made in {time.perf_counter() - started:.1f} s")
+    print(f"Preview: call by {call.caller} on ${call.symbol} (×{multiple:.2f}), {len(market.candles)} candles\n{path}")
     if sys.platform == "win32":
         os.startfile(path)
     return 0
@@ -172,7 +172,7 @@ async def run_bot(cfg: Config, console: bool) -> int:
             sender = Console()
             if not console:
                 log.warning(
-                    "Telegram n'est pas configuré (.env) : les messages s'affichent ici et ne sont pas envoyés"
+                    "Telegram is not configured (.env): messages are shown here and not sent"
                 )
         else:
             sender = Telegram(session, cfg.telegram_token, cfg.telegram_chat_id, cfg.link_preview)
@@ -182,7 +182,7 @@ async def run_bot(cfg: Config, console: bool) -> int:
                 if e.permanent:
                     log.error("Telegram : %s", e)
                     return 2
-                log.warning("Telegram : %s (le bot réessaiera)", e)
+                log.warning("Telegram: %s (the bot will retry)", e)
         store = Store(cfg.db_path)
         tokens = TokenLookup(session)
         inbox = None
@@ -213,41 +213,41 @@ async def send_test(cfg: Config) -> int:
         try:
             if cfg.telegram_ready:
                 sender = Telegram(session, cfg.telegram_token, cfg.telegram_chat_id, cfg.link_preview)
-                print(f"Bot Telegram : @{await sender.me()}")
+                print(f"Telegram bot: @{await sender.me()}")
             else:
                 sender = Console()
             callouts, _ = await PumpFun(session, cfg.interval_s).feed_new()
             if not callouts:
-                print("Le flux des calls de pump.fun est vide pour l'instant.")
+                print("The pump.fun call feed is empty for now.")
                 return 1
             callout = callouts[0]
             token = await TokenLookup(session).lookup(callout.mint)
-            text = "🧪 <b>Message de test</b> (call pris au hasard, pas une sélection)\n\n" + format_call(
-                callout.user_name or "inconnu", callout, token, cfg.links, time.time()
+            text = "🧪 <b>Test message</b> (a random call, not a selection)\n\n" + format_call(
+                callout.user_name or "unknown", callout, token, cfg.links, time.time()
             )
             message_id = await sender.send(text)
             if callout.price_usd:
                 example = TrackedCall(
-                    callout.id, callout.user_name or "inconnu", callout.mint, callout.symbol, callout.created_ts,
+                    callout.id, callout.user_name or "unknown", callout.mint, callout.symbol, callout.created_ts,
                     message_id, callout.mcap_usd, callout.price_usd, 0.0,
                 )
-                alert = "🧪 <b>Exemple d'alerte</b> (fictive : ce call n'a pas fait x2)\n\n" + format_milestone(
+                alert = "🧪 <b>Example alert</b> (fictional: this call did not hit x2)\n\n" + format_milestone(
                     example, cfg.alerts.multiples[0], cfg.alerts.multiples[0], cfg.links, time.time()
                 )
                 await sender.send(alert, reply_to=message_id)
         except (SendError, ApiError) as e:
-            print(f"Échec : {e}")
+            print(f"Failed: {e}")
             return 1
     if cfg.telegram_ready:
-        print(f"Envoyé : un call de test et un exemple d'alerte sont dans le channel {cfg.telegram_chat_id}.")
+        print(f"Sent: a test call and an example alert are in channel {cfg.telegram_chat_id}.")
     else:
-        print("Aperçu seulement : remplis TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID dans .env pour l'envoyer.")
+        print("Preview only: fill in TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env to send it.")
     return 0
 
 
 def show_callers(cfg: Config) -> int:
     if not cfg.db_path.exists():
-        print("Le bot n'a pas encore tourné : la liste sera établie à son premier lancement.")
+        print("The bot has not run yet: the list will be built on its first launch.")
         return 1
     store = Store(cfg.db_path)
     try:
@@ -255,11 +255,11 @@ def show_callers(cfg: Config) -> int:
         last = float(store.get("selection_ts") or 0)
     finally:
         store.close()
-    print(f"{len(good)} bons callers. {rule_text(cfg.selection)}")
+    print(f"{len(good)} good callers. {rule_text(cfg.selection)}")
     if last:
-        print(f"Dernière sélection terminée le {time.strftime('%d/%m à %H:%M', time.localtime(last))}.")
+        print(f"Last selection finished on {time.strftime('%Y-%m-%d at %H:%M', time.localtime(last))}.")
     else:
-        print("Première sélection en cours : la liste se complète au fil des minutes.")
+        print("First selection in progress: the list fills in over the next minutes.")
     for row in good:
         print(f"  {row.rank:>3}. {row.name:<24} {row.reason}")
     return 0
@@ -267,35 +267,35 @@ def show_callers(cfg: Config) -> int:
 
 async def list_channels(cfg: Config) -> int:
     if not cfg.telegram_token:
-        print("Remplis d'abord TELEGRAM_BOT_TOKEN dans .env")
+        print("Fill in TELEGRAM_BOT_TOKEN in .env first")
         return 2
     async with aiohttp.ClientSession() as session:
         try:
             chats = await Telegram(session, cfg.telegram_token, "").seen_chats()
         except SendError as e:
-            print(f"Échec : {e}")
+            print(f"Failed: {e}")
             return 1
     if not chats:
         print(
-            "Aucun channel vu. Ajoute le bot comme administrateur du channel, publie un message\n"
-            "dans le channel, puis relance cette commande."
+            "No channel seen. Add the bot as a channel administrator, post a message\n"
+            "in the channel, then run this command again."
         )
         return 1
-    print("Channels et groupes vus par le bot (valeur à mettre dans TELEGRAM_CHAT_ID) :")
+    print("Channels and groups seen by the bot (value to put in TELEGRAM_CHAT_ID):")
     for chat in chats:
         print(f"  {chat['id']}   {chat.get('title') or ''}   ({chat.get('type')})")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Calls des bons callers pump.fun vers Telegram")
-    parser.add_argument("--config", default=None, help="chemin du fichier de configuration (défaut : config.toml)")
-    parser.add_argument("--test", action="store_true", help="envoie un call de test pour vérifier le réglage")
-    parser.add_argument("--callers", action="store_true", help="affiche la liste actuelle des bons callers")
-    parser.add_argument("--channels", action="store_true", help="liste les channels vus par le bot Telegram")
-    parser.add_argument("--card", action="store_true", help="fabrique un aperçu de l'image d'un call, sans l'envoyer")
-    parser.add_argument("--video", action="store_true", help="fabrique un aperçu de la vidéo d'un call, sans l'envoyer")
-    parser.add_argument("--console", action="store_true", help="affiche les messages au lieu de les envoyer")
+    parser = argparse.ArgumentParser(description="Calls from good pump.fun callers, relayed to Telegram")
+    parser.add_argument("--config", default=None, help="path to the configuration file (default: config.toml)")
+    parser.add_argument("--test", action="store_true", help="send a test call to check the setup")
+    parser.add_argument("--callers", action="store_true", help="show the current list of good callers")
+    parser.add_argument("--channels", action="store_true", help="list the channels seen by the Telegram bot")
+    parser.add_argument("--card", action="store_true", help="build a preview of a call image, without sending it")
+    parser.add_argument("--video", action="store_true", help="build a preview of a call video, without sending it")
+    parser.add_argument("--console", action="store_true", help="print messages instead of sending them")
     args = parser.parse_args()
 
     for stream in (sys.stdout, sys.stderr):
@@ -304,7 +304,7 @@ def main() -> int:
     try:
         cfg = load_config(args.config)
     except ConfigError as e:
-        print(f"Erreur de configuration : {e}")
+        print(f"Configuration error: {e}")
         return 2
 
     try:
@@ -319,13 +319,13 @@ def main() -> int:
 
         lock = acquire_lock(cfg.db_path.with_name("bot.lock"))
         if lock is None:
-            print("Le bot tourne déjà (une autre fenêtre est ouverte) : celle-ci ne fait rien.")
+            print("The bot is already running (another window is open): this one does nothing.")
             return 1
         setup_logging(cfg.log_path)
         try:
             return asyncio.run(run_bot(cfg, args.console))
         except Exception:
-            log.exception("Arrêt sur une erreur inattendue")
+            log.exception("Stopped on an unexpected error")
             return 1
     except KeyboardInterrupt:
         return 0

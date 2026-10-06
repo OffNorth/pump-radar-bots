@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Calls Scanner",
   "version": "1.0.0",
-  "description": "Lit la page J7Tracker ouverte dans ce navigateur et envoie au bot de calls, sur ce PC, les tokens qui y apparaissent.",
+  "description": "Reads the J7Tracker page open in this browser and sends the tokens that appear there to the calls bot on this PC.",
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1:8790/*"],
   "background": { "service_worker": "background.js" },

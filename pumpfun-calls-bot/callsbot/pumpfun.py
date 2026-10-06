@@ -30,7 +30,7 @@ class ApiError(Exception):
 
 class RateLimited(ApiError):
     def __init__(self, retry_after: float):
-        super().__init__(f"trop de requêtes, nouvel essai possible dans {retry_after:.0f} s")
+        super().__init__(f"too many requests, retry possible in {retry_after:.0f} s")
         self.retry_after = retry_after
 
 
@@ -199,11 +199,11 @@ class PumpFun:
                 delay = 600.0
             raise RateLimited(delay)
         if status != 200:
-            raise ApiError(f"pump.fun a répondu HTTP {status} sur {path.split('/')[1]}")
+            raise ApiError(f"pump.fun answered HTTP {status} on {path.split('/')[1]}")
         try:
             return json.loads(text)
         except ValueError:
-            raise ApiError("réponse de pump.fun illisible (le format a peut-être changé)") from None
+            raise ApiError("unreadable pump.fun response (the format may have changed)") from None
 
     async def feed_new(self, page_token: str = "", min_position_usd: float = 0.0) -> tuple[list[Callout], str]:
         """
@@ -218,7 +218,7 @@ class PumpFun:
         data = await self._get("/home-feed/new", params)
         items = data.get("coins") if isinstance(data, dict) else None
         if not isinstance(items, list):
-            raise ApiError("flux des calls illisible (le format a peut-être changé)")
+            raise ApiError("unreadable call feed (the format may have changed)")
         callouts = [c for c in (parse_feed_item(item) for item in items) if c]
         return callouts, str(data.get("nextPageToken") or "")
 
@@ -227,7 +227,7 @@ class PumpFun:
         data = await self._get("/payouts/leaderboard", {"period": "1w", "pageSize": str(limit)})
         entries = data.get("entries") if isinstance(data, dict) else None
         if not isinstance(entries, list):
-            raise ApiError("classement des callers illisible (le format a peut-être changé)")
+            raise ApiError("unreadable caller ranking (the format may have changed)")
         return [c for c in (parse_caller(entry) for entry in entries) if c][:limit]
 
     async def caller_stats(self, wallet: str, window: str) -> CallerStats | None:

@@ -124,8 +124,8 @@ class TelegramErrorsTest(unittest.TestCase):
     def test_explanations(self):
         self.assertIn("TELEGRAM_BOT_TOKEN", explain(401, "Unauthorized"))
         self.assertIn("TELEGRAM_CHAT_ID", explain(400, "Bad Request: chat not found"))
-        self.assertIn("administrateur", explain(403, "Forbidden: bot is not a member of the channel chat"))
-        self.assertIn("administrateur", explain(400, "Bad Request: need administrator rights in the channel chat"))
+        self.assertIn("administrator", explain(403, "Forbidden: bot is not a member of the channel chat"))
+        self.assertIn("administrator", explain(400, "Bad Request: need administrator rights in the channel chat"))
         self.assertIn("can't parse entities", explain(400, "Bad Request: can't parse entities"))
 
 

@@ -20,7 +20,7 @@ LIST_MAX_LINES = 40
 SIGNAL_CONTEXT_MAX_CHARS = 600
 TWEET_MAX_CHARS = 900
 # Nature d'un message d'un compte suivi -> ce qu'on en dit
-KIND_LABELS = {"post": "a posté", "quote": "a cité un message", "reply": "a répondu", "retweet": "a repartagé"}
+KIND_LABELS = {"post": "posted", "quote": "quoted a post", "reply": "replied", "retweet": "reposted"}
 # Sites lus par l'extension Chrome -> nom affiché dans les messages
 SOURCES = {"j7tracker.io": "J7Tracker", "j7tracker.co": "J7Tracker"}
 
@@ -38,7 +38,7 @@ def fmt_usd(value: float) -> str:
 
 
 def fmt_int(value: int) -> str:
-    return f"{value:,}".replace(",", " ")
+    return f"{value:,}"
 
 
 def fmt_multiple(value: float) -> str:
@@ -57,7 +57,7 @@ def fmt_age(seconds: float) -> str:
     if hours < 24:
         return f"{hours} h {minutes:02d}"
     days, hours = divmod(hours, 24)
-    return f"{days} j {hours} h"
+    return f"{days} d {hours} h"
 
 
 # En dessous de ce nombre de calls montés à x2, le temps affiché (et la baisse avant le x2) ne voudrait rien dire
@@ -75,9 +75,9 @@ def x2_time_text(own: list[float], everyone: list[float]) -> str:
     ce n'est pas une promesse que le call fera x2.
     """
     if len(own) >= X2_TIME_MIN_CALLS:
-        return f"Ses x2 arrivent en général en {fmt_age(statistics.median(own))} (sur {len(own)} calls montés à x2)"
+        return f"Their x2s usually come within {fmt_age(statistics.median(own))} (across {len(own)} calls that hit x2)"
     if len(everyone) >= X2_TIME_MIN_CALLS:
-        return f"Les x2 arrivent en général en {fmt_age(statistics.median(everyone))} (tous callers, {len(everyone)} calls montés à x2)"
+        return f"x2s usually come within {fmt_age(statistics.median(everyone))} (all callers, {len(everyone)} calls that hit x2)"
     return ""
 
 
@@ -102,21 +102,21 @@ def x2_dip_text(own: list[float], everyone: list[float]) -> str:
     autant remontera (ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre).
     """
     if len(own) >= X2_TIME_MIN_CALLS:
-        dips, whose, scope = own, "ses", ""
+        dips, whose, scope = own, "their", ""
     elif len(everyone) >= X2_TIME_MIN_CALLS:
-        dips, whose, scope = everyone, "les", "tous callers, "
+        dips, whose, scope = everyone, "the", "all callers, "
     else:
         return ""
     median = statistics.median(dips)
     if median >= X2_DIP_NOISE_PCT:
         return (
-            f"Avant leur x2, {whose} calls baissent en général de {median:.0f} % sous le prix du call"
-            f" ({scope or 'sur '}{len(dips)} calls montés à x2)"
+            f"Before their x2, {whose} calls usually dip {median:.0f}% below the call price"
+            f" ({scope or 'across '}{len(dips)} calls that hit x2)"
         )
     held = sum(dip < X2_DIP_NOISE_PCT for dip in dips)
     return (
-        f"Avant leur x2, {whose} calls ne repassent en général pas sous le prix du call"
-        f" ({scope}{held} sur {len(dips)} calls montés à x2)"
+        f"Before their x2, {whose} calls usually don't drop below the call price"
+        f" ({scope}{held} of {len(dips)} calls that hit x2)"
     )
 
 
@@ -158,13 +158,13 @@ def token_details(token: TokenInfo | None, now: float) -> str:
     details = []
     if token:
         if token.liquidity_usd:
-            details.append(f"Liquidité {fmt_usd(token.liquidity_usd)}")
+            details.append(f"Liquidity {fmt_usd(token.liquidity_usd)}")
         if token.holders:
-            details.append(f"{fmt_int(token.holders)} détenteurs")
+            details.append(f"{fmt_int(token.holders)} holders")
         if token.created_ts and now > token.created_ts:
-            details.append(f"Âge {fmt_age(now - token.created_ts)}")
+            details.append(f"Age {fmt_age(now - token.created_ts)}")
         if token.graduated is not None:
-            details.append("Migré" if token.graduated else "Bonding curve")
+            details.append("Migrated" if token.graduated else "Bonding curve")
     return " · ".join(details)
 
 
@@ -174,7 +174,7 @@ def source_label(host: str) -> str:
     for domain, label in SOURCES.items():
         if host == domain or host.endswith("." + domain):
             return label
-    return host or "l'extension"
+    return host or "the extension"
 
 
 def fmt_count(value: int) -> str:
@@ -192,12 +192,12 @@ def format_signal(
     author: str = "", followers: int | None = None,
 ) -> str:
     """Le message d'un token repéré par l'extension Chrome sur une page que l'utilisateur a ouverte."""
-    lines = [f"📡 <b>Repéré sur {esc(source_label(host))}</b>"]
+    lines = [f"📡 <b>Spotted on {esc(source_label(host))}</b>"]
     if author:
         handle = author if author.startswith("@") else "@" + author
         line = f'👤 <a href="https://x.com/{esc(handle[1:])}">{esc(handle)}</a>'
         if followers is not None:
-            line += f" · {fmt_count(followers)} abonnés"
+            line += f" · {fmt_count(followers)} followers"
         lines.append(line)
     lines.append("")
     title = token_title(token.symbol, token.name)
@@ -212,11 +212,11 @@ def format_signal(
     if text.replace(mint, "").strip():
         lines += ["", f"💬 <i>{esc(text)}</i>"]
     if tweet.startswith(("https://x.com/", "https://twitter.com/")):
-        lines.append(f'🔗 <a href="{esc(tweet)}">Voir le tweet</a>')
+        lines.append(f'🔗 <a href="{esc(tweet)}">View tweet</a>')
 
     lines.append("")
     if token.mcap_usd:
-        lines.append(f"📊 Mcap : <b>{fmt_usd(token.mcap_usd)}</b>")
+        lines.append(f"📊 Mcap: <b>{fmt_usd(token.mcap_usd)}</b>")
     details = token_details(token, now)
     if details:
         lines.append("💧 " + details)
@@ -238,10 +238,10 @@ def format_tweet(
         who = f"<b>{esc(name)}</b> ({who})"
     line = f"🗣 {who} {KIND_LABELS.get(kind, KIND_LABELS['post'])}"
     if on_truth:
-        line += " sur Truth Social"
+        line += " on Truth Social"
     lines = [line]
     if followers is not None:
-        lines.append(f"👥 {fmt_count(followers)} abonnés")
+        lines.append(f"👥 {fmt_count(followers)} followers")
 
     body = clean_thesis(text)
     if len(body) > TWEET_MAX_CHARS:
@@ -249,7 +249,7 @@ def format_tweet(
     if body:
         lines += ["", f"💬 <i>{esc(body)}</i>"]
     if url:
-        lines += ["", f'🔗 <a href="{esc(url)}">Voir le message</a>']
+        lines += ["", f'🔗 <a href="{esc(url)}">View post</a>']
 
     if token is not None and mint:
         lines.append("")
@@ -258,7 +258,7 @@ def format_tweet(
             lines.append(title)
         lines.append(f"<code>{esc(mint)}</code>")
         if token.mcap_usd:
-            lines.append(f"📊 Mcap : <b>{fmt_usd(token.mcap_usd)}</b>")
+            lines.append(f"📊 Mcap: <b>{fmt_usd(token.mcap_usd)}</b>")
         details = token_details(token, now)
         if details:
             lines.append("💧 " + details)
@@ -277,7 +277,7 @@ def format_call(
     x2_dip : de combien ils baissent en moyenne avant ce x2 (x2_dip_text), affiché dessous.
     """
     profile = f"https://pump.fun/profile/{callout.wallet}"
-    lines = [f'🔔 <b>Nouveau call de <a href="{esc(profile)}">{esc(caller)}</a></b>']
+    lines = [f'🔔 <b>New call from <a href="{esc(profile)}">{esc(caller)}</a></b>']
     if record:
         lines.append(f"📈 {esc(record)}")
     if x2_time:
@@ -297,13 +297,13 @@ def format_call(
     if thesis:
         lines += ["", f"💬 <i>{esc(thesis)}</i>"]
     if callout.media_url:
-        lines.append(f'📎 <a href="{esc(callout.media_url)}">Image jointe</a>')
+        lines.append(f'📎 <a href="{esc(callout.media_url)}">Attached image</a>')
 
     lines.append("")
     if callout.mcap_usd:
-        lines.append(f"🎯 Mcap au call : <b>{fmt_usd(callout.mcap_usd)}</b>")
+        lines.append(f"🎯 Mcap at call: <b>{fmt_usd(callout.mcap_usd)}</b>")
     if token and token.mcap_usd:
-        line = f"📊 Mcap actuelle : {fmt_usd(token.mcap_usd)}"
+        line = f"📊 Current mcap: {fmt_usd(token.mcap_usd)}"
         multiple = multiple_since_call(callout, token)
         if multiple:
             line += f" (×{multiple:.2f})"
@@ -315,9 +315,9 @@ def format_call(
 
     age = now - callout.created_ts
     if age > LATE_AFTER_S:
-        lines.append(f"⚠️ Call posté il y a {fmt_age(age)} : le prix a pu bouger")
+        lines.append(f"⚠️ Call posted {fmt_age(age)} ago: the price may have moved")
     else:
-        lines.append(f"🕒 Call posté il y a {fmt_age(age)}")
+        lines.append(f"🕒 Call posted {fmt_age(age)} ago")
 
     if links:
         lines += ["", link_row(links, callout.mint)]
@@ -328,15 +328,15 @@ def format_milestone(call: TrackedCall, milestone: float, multiple: float, links
     """L'alerte envoyée quand un call relayé atteint un palier (x2, x5, x10, x20)."""
     title = token_title(call.symbol, "") or f"<code>{esc(call.mint[:6])}…</code>"
     lines = [
-        f"🚀 <b>{fmt_multiple(milestone)} atteint</b> · {title}",
-        f"Call de {esc(call.caller)}, il y a {fmt_age(now - call.created_ts)}",
+        f"🚀 <b>{fmt_multiple(milestone)} reached</b> · {title}",
+        f"Call by {esc(call.caller)}, {fmt_age(now - call.created_ts)} ago",
     ]
     if call.mcap_usd:
         lines.append(
-            f"🎯 Mcap au call {fmt_usd(call.mcap_usd)} → 📊 {fmt_usd(call.mcap_usd * multiple)} ({fmt_multiple(multiple)})"
+            f"🎯 Mcap at call {fmt_usd(call.mcap_usd)} → 📊 {fmt_usd(call.mcap_usd * multiple)} ({fmt_multiple(multiple)})"
         )
     else:
-        lines.append(f"📊 Prix actuel : {fmt_multiple(multiple)} le prix du call")
+        lines.append(f"📊 Current price: {fmt_multiple(multiple)} the call price")
     lines.append(f"<code>{esc(call.mint)}</code>")
     if links:
         lines += ["", link_row(links, call.mint)]
@@ -345,28 +345,28 @@ def format_milestone(call: TrackedCall, milestone: float, multiple: float, links
 
 def rule_text(rule: Selection) -> str:
     text = (
-        f"Retenu : x2 sur au moins {rule.min_x2_pct:.0f} % des calls, "
-        f"{rule.min_calls} calls minimum sur {rule.window_label}"
+        f"Selected: x2 on at least {rule.min_x2_pct:.0f}% of calls, "
+        f"minimum {rule.min_calls} calls over {rule.window_label}"
     )
     if rule.check_month and rule.window != "monthly":
         # Régularité : le critère doit aussi tenir sur 30 jours
-        text += f", et au moins {rule.month_min_x2_pct:.0f} % sur 30 jours ({rule.month_min_calls} calls minimum)"
+        text += f", and at least {rule.month_min_x2_pct:.0f}% over 30 days (minimum {rule.month_min_calls} calls)"
     return text + "."
 
 
 def format_selection(good: list[CallerRow], examined: int, rule: Selection) -> str:
     """Le bilan envoyé quand la liste des bons callers est établie pour la première fois."""
     lines = [
-        f"📋 <b>Bons callers : {len(good)} retenus sur {examined}</b>",
-        f"Classement pump.fun des callers les mieux récompensés sur 7 jours. {rule_text(rule)}",
+        f"📋 <b>Good callers: {len(good)} selected out of {examined}</b>",
+        f"pump.fun ranking of the best-rewarded callers over 7 days. {rule_text(rule)}",
         "",
     ]
     for row in good[:LIST_MAX_LINES]:
-        lines.append(f"{row.rank}. <b>{esc(row.name)}</b> · {row.x2_pct or 0:.0f} % de x2 · {row.calls or 0} calls")
+        lines.append(f"{row.rank}. <b>{esc(row.name)}</b> · {row.x2_pct or 0:.0f}% x2 · {row.calls or 0} calls")
     if len(good) > LIST_MAX_LINES:
-        lines.append(f"… et {len(good) - LIST_MAX_LINES} autres")
+        lines.append(f"… and {len(good) - LIST_MAX_LINES} more")
     if not good:
-        lines.append("Aucun caller du classement ne remplit le critère pour l'instant.")
+        lines.append("No caller in the ranking meets the criteria right now.")
     return "\n".join(lines)
 
 
@@ -374,5 +374,5 @@ def format_change(name: str, wallet: str, change: str, reason: str) -> str:
     """Un caller entre dans la liste des bons callers, ou en sort."""
     profile = f'<a href="https://pump.fun/profile/{esc(wallet)}">{esc(name)}</a>'
     if change == ADDED:
-        return f"➕ <b>{profile} ajouté aux bons callers</b>\n{esc(reason)}"
-    return f"➖ <b>{profile} retiré des bons callers</b>\n{esc(reason)}"
+        return f"➕ <b>{profile} added to the good callers</b>\n{esc(reason)}"
+    return f"➖ <b>{profile} removed from the good callers</b>\n{esc(reason)}"

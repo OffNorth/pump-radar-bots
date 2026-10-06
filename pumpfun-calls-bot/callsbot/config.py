@@ -24,7 +24,7 @@ WALLET_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 # Si un blocage survient quand même, le bot repasse seul à SAFE_INTERVAL_S (voir bot.py).
 MIN_INTERVAL_S = 7.5
 
-WINDOWS = {"daily": "24 heures", "weekly": "7 jours", "monthly": "30 jours"}
+WINDOWS = {"daily": "24 hours", "weekly": "7 days", "monthly": "30 days"}
 MAX_TOP = 200  # taille maximale d'une page du classement
 
 # Les formats de Terminal (trade.padre.gg) et d'Axiom sont ceux qu'utilise J7Tracker lui-même
@@ -196,18 +196,18 @@ def read_env_file(path: Path) -> dict[str, str]:
 def _number(table: dict, key: str, default: float, minimum: float, section: str, maximum: float | None = None) -> float:
     value = table.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ConfigError(f"[{section}] {key} doit être un nombre")
+        raise ConfigError(f"[{section}] {key} must be a number")
     if value < minimum:
-        raise ConfigError(f"[{section}] {key} doit valoir au moins {minimum:g}")
+        raise ConfigError(f"[{section}] {key} must be at least {minimum:g}")
     if maximum is not None and value > maximum:
-        raise ConfigError(f"[{section}] {key} doit valoir au plus {maximum:g}")
+        raise ConfigError(f"[{section}] {key} must be at most {maximum:g}")
     return float(value)
 
 
 def _flag(table: dict, key: str, default: bool, section: str) -> bool:
     value = table.get(key, default)
     if not isinstance(value, bool):
-        raise ConfigError(f"[{section}] {key} doit valoir true ou false")
+        raise ConfigError(f"[{section}] {key} must be true or false")
     return value
 
 
@@ -216,9 +216,9 @@ def _accounts(raw: dict) -> list[Account]:
     for i, item in enumerate(raw.get("accounts") or [], start=1):
         wallet = str(item.get("wallet") or "").strip()
         if not WALLET_RE.match(wallet):
-            raise ConfigError(f"compte n°{i} : « {wallet} » n'est pas une adresse de wallet Solana")
+            raise ConfigError(f"account #{i}: \"{wallet}\" is not a Solana wallet address")
         if any(a.wallet == wallet for a in accounts):
-            raise ConfigError(f"compte n°{i} : le wallet {wallet} est déjà dans la liste")
+            raise ConfigError(f"account #{i}: wallet {wallet} is already in the list")
         name = str(item.get("name") or "").strip() or wallet[:4] + "…" + wallet[-4:]
         accounts.append(Account(name=name, wallet=wallet))
     return accounts
@@ -233,14 +233,14 @@ def _announce(table: dict) -> str:
     if isinstance(value, bool):
         return "channel" if value else "off"
     if value not in ANNOUNCE_MODES:
-        raise ConfigError('[selection] announce doit valoir "admins", "channel" ou "off"')
+        raise ConfigError('[selection] announce must be "admins", "channel" or "off"')
     return value
 
 
 def _selection(table: dict) -> Selection:
     window = table.get("window", "weekly")
     if window not in WINDOWS:
-        raise ConfigError(f"[selection] window doit valoir {', '.join(WINDOWS)}")
+        raise ConfigError(f"[selection] window must be one of {', '.join(WINDOWS)}")
     return Selection(
         enabled=_flag(table, "enabled", True, "selection"),
         top=int(_number(table, "top", 100, 1, "selection", MAX_TOP)),
@@ -260,7 +260,7 @@ def _alerts(table: dict) -> Alerts:
     if not isinstance(multiples, list) or any(
         isinstance(m, bool) or not isinstance(m, (int, float)) or m <= 1 for m in multiples
     ):
-        raise ConfigError("[alerts] multiples doit être une liste de nombres supérieurs à 1, par exemple [2, 5, 10, 20]")
+        raise ConfigError("[alerts] multiples must be a list of numbers greater than 1, for example [2, 5, 10, 20]")
     return Alerts(
         multiples=sorted({float(m) for m in multiples}),
         track_hours=_number(table, "track_hours", 72.0, 1.0, "alerts"),
@@ -273,7 +273,7 @@ def _alerts(table: dict) -> Alerts:
 def _extension(table: dict) -> Extension:
     authors = table.get("authors", DEFAULT_AUTHORS)
     if not isinstance(authors, list) or any(not isinstance(a, str) or not a.strip().lstrip("@") for a in authors):
-        raise ConfigError('[extension] authors doit être une liste de comptes X, par exemple ["elonmusk", "@realDonaldTrump"]')
+        raise ConfigError('[extension] authors must be a list of X accounts, for example ["elonmusk", "@realDonaldTrump"]')
     return Extension(
         enabled=_flag(table, "enabled", True, "extension"),
         # L'extension Chrome ne connaît que le port 8790 : le changer ici oblige à le changer chez elle
@@ -293,24 +293,24 @@ def _extension(table: dict) -> Extension:
 def _discord(table: dict) -> Discord:
     callers = table.get("callers", [])
     if not isinstance(callers, list) or any(not isinstance(c, str) or not c.strip() for c in callers):
-        raise ConfigError('[discord] callers doit être une liste de noms de callers, par exemple ["ely"]')
+        raise ConfigError('[discord] callers must be a list of caller names, for example ["ely"]')
     enabled = _flag(table, "enabled", False, "discord")
     if enabled and not callers:
-        raise ConfigError('[discord] callers est vide : indique au moins un caller, par exemple ["ely"]')
+        raise ConfigError('[discord] callers is empty: give at least one caller, for example ["ely"]')
     texts = {}
     for key, default in (("username", "Pump Radar"), ("avatar_url", ""), ("footer", "")):
         value = table.get(key, default)
         if not isinstance(value, str):
-            raise ConfigError(f"[discord] {key} doit être un texte entre guillemets")
+            raise ConfigError(f"[discord] {key} must be text in quotes")
         texts[key] = value.strip()
     # Limites de Discord : nom de 1 à 80 caractères, sans « discord » ni « clyde » dedans (refusés)
     name = texts["username"]
     if not 1 <= len(name) <= 80 or any(word in name.lower() for word in ("discord", "clyde")):
-        raise ConfigError('[discord] username doit faire 1 à 80 caractères, sans « discord » ni « clyde »')
+        raise ConfigError('[discord] username must be 1 to 80 characters, without "discord" or "clyde"')
     if texts["avatar_url"] and not texts["avatar_url"].startswith("https://"):
-        raise ConfigError("[discord] avatar_url doit être l'adresse https d'une image, ou rester vide")
+        raise ConfigError("[discord] avatar_url must be the https address of an image, or stay empty")
     if len(texts["footer"]) > 300:
-        raise ConfigError("[discord] footer doit faire 300 caractères au plus")
+        raise ConfigError("[discord] footer must be 300 characters at most")
     return Discord(
         enabled=enabled,
         callers=[c.strip() for c in callers],
@@ -324,7 +324,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     selection = _selection(raw.get("selection") or {})
     if not accounts and not selection.enabled:
         raise ConfigError(
-            "personne à suivre : active [selection] ou ajoute un bloc [[accounts]] dans config.toml"
+            "nobody to follow: enable [selection] or add an [[accounts]] block in config.toml"
         )
 
     polling = raw.get("polling") or {}
@@ -334,8 +334,8 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     if webhook and not WEBHOOK_RE.match(webhook):
         # L'adresse n'est pas répétée dans l'erreur : elle contient le secret du webhook
         raise ConfigError(
-            "DISCORD_WEBHOOK_URL (.env) n'est pas l'adresse d'un webhook Discord"
-            " (attendu : https://discord.com/api/webhooks/…)"
+            "DISCORD_WEBHOOK_URL (.env) is not a Discord webhook address"
+            " (expected: https://discord.com/api/webhooks/…)"
         )
 
     links = [Link(*pair) for pair in DEFAULT_LINKS]
@@ -344,7 +344,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         for item in message["links"]:
             label, url = str(item.get("label") or "").strip(), str(item.get("url") or "").strip()
             if not label or not url.startswith(("https://", "http://", "tg://")):
-                raise ConfigError(f"[message] lien invalide : {item}")
+                raise ConfigError(f"[message] invalid link: {item}")
             links.append(Link(label, url))
 
     return Config(
@@ -372,11 +372,11 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
 def load_config(path: str | os.PathLike | None = None) -> Config:
     config_path = Path(path) if path else ROOT / "config.toml"
     if not config_path.exists():
-        raise ConfigError(f"fichier introuvable : {config_path}")
+        raise ConfigError(f"file not found: {config_path}")
     try:
         raw = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
     except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"{config_path.name} illisible : {e}") from None
+        raise ConfigError(f"{config_path.name} unreadable: {e}") from None
     root = config_path.resolve().parent
     # Les variables d'environnement passent devant le fichier .env
     env = read_env_file(root / ".env")

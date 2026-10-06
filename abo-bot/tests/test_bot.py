@@ -42,7 +42,7 @@ class FakeTelegram:
 
     async def send(self, chat_id, text, buttons=None):
         if chat_id in self.unreachable:
-            raise TelegramError("refusé", 403, "Forbidden: bot can't initiate conversation with a user")
+            raise TelegramError("refused", 403, "Forbidden: bot can't initiate conversation with a user")
         self.sent.append((chat_id, text, buttons))
 
     def methods(self, name):
@@ -71,7 +71,7 @@ class FakeRpc:
 
     async def received(self, signature, wallet):
         if signature in self.broken:
-            raise RpcError("transaction pas encore disponible")
+            raise RpcError("transaction not available yet")
         return self.txs[signature]
 
 
@@ -93,7 +93,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.clock = NOW
         self.tg, self.rpc, self.store = FakeTelegram(), FakeRpc(), Store(":memory:")
         self.cfg = Config(
-            plans=[Plan("1 mois", 30.0, LAMPORTS_PER_SOL), Plan("3 mois", 90.0, 3 * LAMPORTS_PER_SOL)], wallet=WALLET
+            plans=[Plan("1 month", 30.0, LAMPORTS_PER_SOL), Plan("3 months", 90.0, 3 * LAMPORTS_PER_SOL)], wallet=WALLET
         )
         self.bot = Bot(self.cfg, self.tg, self.rpc, self.store, now=lambda: self.clock)
         await self.bot.setup()
@@ -116,7 +116,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m.until, NOW + 7 * DAY_S)
         self.assertEqual(self.tg.methods("createChatInviteLink")[0]["member_limit"], 1)
         _, text, buttons = self.tg.sent[-1]
-        self.assertIn("7 jours d'essai gratuit", text)
+        self.assertIn("7 days free trial", text)
         self.assertEqual(buttons[0][0]["url"], "https://t.me/+lien1")
 
     async def test_trial_is_given_once(self):
@@ -124,7 +124,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.clock += 8 * DAY_S
         await self.bot.handle(private(ALICE, "/start"))
         self.assertEqual(self.store.member(100).until, NOW + 7 * DAY_S)
-        self.assertIn("essai gratuit est terminé", self.tg.sent[-1][1])
+        self.assertIn("free trial has ended", self.tg.sent[-1][1])
         self.assertEqual(self.tg.links, 1)
 
     async def test_join_without_start_begins_trial(self):
@@ -142,7 +142,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tg.methods("banChatMember")[0]["user_id"], 100)
         self.assertTrue(self.tg.methods("unbanChatMember")[0]["only_if_banned"])
         self.assertEqual(self.store.member(100).in_chat, 0)
-        self.assertIn("retiré du groupe", self.tg.sent[-1][1])
+        self.assertIn("removed you from the group", self.tg.sent[-1][1])
         await self.bot.sweep()
         self.assertEqual(len(self.tg.methods("banChatMember")), 1)
 
@@ -183,7 +183,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.bot.sweep()
         await self.bot.sweep()
         self.assertEqual(len(self.tg.sent), count + 2)
-        self.assertIn("se termine dans", self.tg.sent[-1][1])
+        self.assertIn("ends in", self.tg.sent[-1][1])
 
     async def test_reminder_goes_to_group_when_dm_impossible(self):
         self.tg.unreachable.add(200)
@@ -209,7 +209,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.pay("sig1", amount)
         m = self.store.member(100)
         self.assertEqual((m.until, m.paid), (NOW + 37 * DAY_S, 1))
-        self.assertIn("Paiement reçu", self.tg.texts(100)[-1])
+        self.assertIn("Payment received", self.tg.texts(100)[-1])
         self.assertIn("1.0001 SOL", self.tg.texts(1)[-1])
         self.assertEqual(self.tg.links, 0)  # déjà dans le groupe : pas de lien
         await self.bot.check_payments()
@@ -233,7 +233,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         amount = await self.order(ALICE)
         await self.pay("sig1", amount - AMOUNT_STEP)
         self.assertEqual(self.store.member(100).until, 0)
-        self.assertIn("aucune commande", self.tg.texts(1)[-1])
+        self.assertIn("matches no order", self.tg.texts(1)[-1])
         await self.pay("dust", 5000)
         self.assertEqual(len(self.tg.texts(1)), 1)
 
@@ -261,14 +261,14 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_admin_commands(self):
         await self.bot.handle(joined(ALICE))
-        await self.bot.handle(private(OWNER, "/offrir @alice 30"))
+        await self.bot.handle(private(OWNER, "/gift @alice 30"))
         self.assertEqual(self.store.member(100).until, NOW + 37 * DAY_S)
-        await self.bot.handle(private(OWNER, "/abonnes"))
+        await self.bot.handle(private(OWNER, "/members"))
         self.assertIn("@alice", self.tg.texts(1)[-1])
-        await self.bot.handle(private(OWNER, "/retirer 100"))
+        await self.bot.handle(private(OWNER, "/remove 100"))
         self.assertEqual(self.tg.methods("banChatMember")[0]["user_id"], 100)
         # Un simple membre ne commande pas le bot
-        await self.bot.handle(private(BOB, "/offrir 200 999"))
+        await self.bot.handle(private(BOB, "/gift 200 999"))
         self.assertIsNone(self.store.member(200))
 
     async def test_join_request(self):
@@ -301,12 +301,12 @@ class FormatTest(unittest.TestCase):
     def test_formats(self):
         self.assertEqual(fmt_sol(1_000_300_000), "1.0003")
         self.assertEqual(fmt_sol(10 * LAMPORTS_PER_SOL), "10")
-        self.assertEqual(fmt_left(6 * DAY_S + 3600 * 5 + 10), "6 j 5 h")
+        self.assertEqual(fmt_left(6 * DAY_S + 3600 * 5 + 10), "6 d 5 h")
         self.assertEqual(fmt_left(3700), "1 h 1 min")
         self.assertEqual(fmt_left(20), "1 min")
 
     def test_config(self):
-        raw = {"plans": [{"label": "1 mois", "days": 30, "sol": 0.1}], "payment": {"wallet": WALLET}}
+        raw = {"plans": [{"label": "1 month", "days": 30, "sol": 0.1}], "payment": {"wallet": WALLET}}
         cfg = parse_config(raw, {})
         self.assertEqual(cfg.plans[0].lamports, 100_000_000)
         self.assertEqual(cfg.reminder_hours, [48.0, 24.0])

@@ -75,7 +75,7 @@ def frames(scene: Scene, moments: list[Moment], stop: threading.Event | None = N
     last, raw = None, b""
     for moment in moments:
         if stop is not None and stop.is_set():
-            raise VideoError("fabrication abandonnée")
+            raise VideoError("rendering abandoned")
         if moment != last:
             raw = scene.image(moment).convert("RGB").reduce(S).tobytes()
             last = moment
@@ -118,7 +118,7 @@ class Film:
                         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                     )
                 except OSError as e:
-                    raise VideoError(f"ffmpeg ne se lance pas ({type(e).__name__})") from None
+                    raise VideoError(f"ffmpeg does not start ({type(e).__name__})") from None
                 try:
                     for raw in frames(scene, self.moments, stop):
                         process.stdin.write(raw)
@@ -127,7 +127,7 @@ class Film:
                 except OSError:
                     pass  # ffmpeg s'est arrêté en route : la raison est dans son journal, lue plus bas
                 except subprocess.TimeoutExpired:
-                    raise VideoError("ffmpeg ne finit pas le fichier") from None
+                    raise VideoError("ffmpeg does not finish the file") from None
                 finally:
                     if process.poll() is None:
                         process.kill()
@@ -139,5 +139,5 @@ class Film:
                 errors.seek(0)
                 said = errors.read().decode("utf-8", "replace").strip()
             if process.returncode != 0 or not path.exists() or not path.stat().st_size:
-                raise VideoError(f"ffmpeg a échoué (code {process.returncode}) : {said[-300:] or 'sans explication'}")
+                raise VideoError(f"ffmpeg failed (code {process.returncode}): {said[-300:] or 'no explanation'}")
             return path.read_bytes()

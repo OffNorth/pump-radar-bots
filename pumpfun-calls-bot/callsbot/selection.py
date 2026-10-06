@@ -28,22 +28,22 @@ def judge(stats: CallerStats | None, rule: Selection, month: CallerStats | None 
     """
     period = rule.window_label
     if stats is None:
-        return Verdict(False, "statistiques indisponibles sur pump.fun")
+        return Verdict(False, "statistics unavailable on pump.fun")
     if stats.calls < rule.min_calls:
-        plural = "s" if stats.calls > 1 else ""
-        return Verdict(False, f"{stats.calls} call{plural} sur {period} (minimum {rule.min_calls})")
+        plural = "s" if stats.calls != 1 else ""
+        return Verdict(False, f"{stats.calls} call{plural} over {period} (minimum {rule.min_calls})")
     # Jugé sur le pourcentage arrondi, celui qui est affiché : 49,6 % compte pour 50 %
     pct = round(stats.x2_pct)
-    summary = f"x2 sur {pct} % de ses {stats.calls} calls sur {period}"
+    summary = f"x2 on {pct}% of its {stats.calls} calls over {period}"
     if pct < rule.min_x2_pct:
-        return Verdict(False, f"{summary} (minimum {rule.min_x2_pct:.0f} %)")
+        return Verdict(False, f"{summary} (minimum {rule.min_x2_pct:.0f}%)")
     if not rule.check_month or rule.window == "monthly" or month is None:
         return Verdict(True, summary)
     # Régularité : la bonne période doit aussi se retrouver sur 30 jours
     month_pct = round(month.x2_pct)
-    month_summary = f"{month_pct} % sur 30 jours ({month.calls} calls)"
+    month_summary = f"{month_pct}% over 30 days ({month.calls} calls)"
     if month.calls < rule.month_min_calls:
-        return Verdict(False, f"{summary} mais seulement {month.calls} calls sur 30 jours (minimum {rule.month_min_calls})")
+        return Verdict(False, f"{summary} but only {month.calls} calls over 30 days (minimum {rule.month_min_calls})")
     if month_pct < rule.month_min_x2_pct:
-        return Verdict(False, f"{summary} mais {month_summary} (minimum {rule.month_min_x2_pct:.0f} %)")
+        return Verdict(False, f"{summary} but {month_summary} (minimum {rule.month_min_x2_pct:.0f}%)")
     return Verdict(True, f"{summary} · {month_summary}")

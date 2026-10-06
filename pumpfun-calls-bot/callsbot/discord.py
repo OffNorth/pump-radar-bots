@@ -71,7 +71,7 @@ def format_discord_call(callout: Callout, token: TokenInfo | None, links: list[L
     lines = [f"🚨 {title}" if title else "🚨"]
     lines.append(f"`{callout.mint}`")
     if callout.mcap_usd:
-        lines.append(f"🎯 Market cap : **{fmt_usd(callout.mcap_usd)}**")
+        lines.append(f"🎯 Market cap: **{fmt_usd(callout.mcap_usd)}**")
     # Lien entre chevrons : Discord n'en fait pas d'aperçu
     row = " · ".join(f"[{plain(link.label)}](<{link.url.replace('{mint}', callout.mint)}>)" for link in links)
     if row:
@@ -84,8 +84,8 @@ def format_discord_call(callout: Callout, token: TokenInfo | None, links: list[L
 def explain(status: int) -> str:
     """Traduit une erreur de Discord en quelque chose qu'on peut corriger."""
     if status in (401, 403, 404):
-        return "webhook refusé ou supprimé : vérifie DISCORD_WEBHOOK_URL dans .env"
-    return f"Discord a refusé le message (HTTP {status})"
+        return "webhook rejected or deleted: check DISCORD_WEBHOOK_URL in .env"
+    return f"Discord rejected the message (HTTP {status})"
 
 
 class Discord:
@@ -117,7 +117,7 @@ class Discord:
         if status in (200, 204):
             return
         if status == 429:
-            raise DiscordError("Discord limite les envois")
+            raise DiscordError("Discord is rate limiting")
         if status >= 500:
             raise DiscordError(f"Discord en panne (HTTP {status})")
         raise DiscordError(explain(status), permanent=True)
@@ -160,5 +160,5 @@ class Mirror:
             return False
         await self.sender.send(format_discord_call(callout, token, self.links, self.cfg.footer))
         self.sent += 1
-        log.info("Call sur %s recopié sur Discord (1 call sur %d de %s)", callout.mint, self.cfg.every, caller)
+        log.info("Call on %s copied to Discord (1 call in %d from %s)", callout.mint, self.cfg.every, caller)
         return True

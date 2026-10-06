@@ -77,13 +77,13 @@ class Health:
 def _open(path: Path) -> sqlite3.Connection:
     if not path.exists():
         raise CallsDbError(
-            "Je ne trouve pas la mémoire du bot des calls. Il n'a pas encore tourné, ou son dossier n'est pas "
-            "à côté de celui-ci (réglage [calls_bot] db_path de config.toml).")
+            "I can't find the calls bot's memory. It has not run yet, or its folder is not "
+            "next to this one ([calls_bot] db_path setting in config.toml).")
     try:
         # mode=ro : ouverture en lecture seule, impossible d'abîmer la base du bot des calls
         return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
     except sqlite3.Error as e:
-        raise CallsDbError(f"Impossible d'ouvrir la mémoire du bot des calls ({type(e).__name__}).") from None
+        raise CallsDbError(f"Cannot open the calls bot's memory ({type(e).__name__}).") from None
 
 
 def _query(path: Path, work):
@@ -93,8 +93,8 @@ def _query(path: Path, work):
         return work(db)
     except sqlite3.Error:
         raise CallsDbError(
-            "La mémoire du bot des calls n'a pas le format attendu (le bot des calls a-t-il été mis à jour ?). "
-            "Voir CLAUDE.md, section sur abo-bot.") from None
+            "The calls bot's memory does not have the expected format (was the calls bot updated?). "
+            "See CLAUDE.md, abo-bot section.") from None
     finally:
         db.close()
 

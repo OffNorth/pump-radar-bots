@@ -75,14 +75,14 @@ class TweetTest(InboxCase):
         result = await self.inbox.handle_tweet(tweet_payload())
         self.assertEqual(result["result"], RELAYED)
         text = self.sender.sent[0]
-        self.assertIn('🗣 <b>Elon Musk</b> (<a href="https://x.com/elonmusk">@elonmusk</a>) a posté', text)
-        self.assertIn("👥 221M abonnés", text)
+        self.assertIn('🗣 <b>Elon Musk</b> (<a href="https://x.com/elonmusk">@elonmusk</a>) posted', text)
+        self.assertIn("👥 221M followers", text)
         self.assertIn("💬 <i>Kekius Maximus</i>", text)
-        self.assertIn(f'<a href="{TWEET}">Voir le message</a>', text)
+        self.assertIn(f'<a href="{TWEET}">View post</a>', text)
 
     async def test_other_accounts_are_ignored(self):
         result = await self.inbox.handle_tweet(tweet_payload(author="@livedoornews", followers=2_217_780))
-        self.assertEqual((result["result"], result["reason"]), (IGNORED, "compte hors de la liste"))
+        self.assertEqual((result["result"], result["reason"]), (IGNORED, "account not in the list"))
         self.assertEqual(self.sender.sent, [])
 
     async def test_account_names_ignore_case_and_at_sign(self):
@@ -91,10 +91,10 @@ class TweetTest(InboxCase):
     async def test_same_message_not_relayed_twice(self):
         await self.inbox.handle_tweet(tweet_payload())
         again = await self.inbox.handle_tweet(tweet_payload())
-        self.assertEqual((again["result"], again["reason"]), (IGNORED, "déjà relayé"))
+        self.assertEqual((again["result"], again["reason"]), (IGNORED, "already relayed"))
         # Même après un redémarrage du bot : la mémoire est dans la base
         restarted = Inbox(self.cfg, self.tokens, self.sender, self.store, clock=lambda: self.now)
-        self.assertEqual((await restarted.handle_tweet(tweet_payload()))["reason"], "déjà relayé")
+        self.assertEqual((await restarted.handle_tweet(tweet_payload()))["reason"], "already relayed")
         self.assertEqual(len(self.sender.sent), 1)
 
     async def test_old_message_not_relayed(self):
@@ -102,20 +102,20 @@ class TweetTest(InboxCase):
         self.now = POSTED_AT + 45 * 60
         result = await self.inbox.handle_tweet(tweet_payload())
         self.assertEqual(result["result"], IGNORED)
-        self.assertIn("message ancien (45 min)", result["reason"])
+        self.assertIn("old message (45 min)", result["reason"])
 
     async def test_replies_and_retweets_follow_the_settings(self):
         self.assertEqual((await self.inbox.handle_tweet(tweet_payload(kind="↪ replied to")))["result"], RELAYED)
-        self.assertIn("a répondu", self.sender.sent[0])
+        self.assertIn("replied", self.sender.sent[0])
         result = await self.inbox.handle_tweet(tweet_payload(id="2106364213417373773", kind="↻ retweeted"))
-        self.assertEqual(result["reason"], "repartage, non relayé")
+        self.assertEqual(result["reason"], "repost, not relayed")
         self.cfg.extension.replies = False
         result = await self.inbox.handle_tweet(tweet_payload(id="2106364213417373774", kind="↪ replied to"))
-        self.assertEqual(result["reason"], "réponse, non relayée")
+        self.assertEqual(result["reason"], "reply, not relayed")
 
     async def test_quote_is_labelled(self):
         await self.inbox.handle_tweet(tweet_payload(kind="↗ quoted"))
-        self.assertIn("a cité un message", self.sender.sent[0])
+        self.assertIn("quoted a post", self.sender.sent[0])
 
     async def test_truth_social_post(self):
         url = "https://truthsocial.com/@realDonaldTrump/posts/115312345678901234"
@@ -124,8 +124,8 @@ class TweetTest(InboxCase):
         ))
         self.assertEqual(result["result"], RELAYED)
         text = self.sender.sent[0]
-        self.assertIn('<a href="https://truthsocial.com/@realdonaldtrump">@realdonaldtrump</a>) a posté sur Truth Social', text)
-        self.assertIn(f'<a href="{url}">Voir le message</a>', text)
+        self.assertIn('<a href="https://truthsocial.com/@realdonaldtrump">@realdonaldtrump</a>) posted on Truth Social', text)
+        self.assertIn(f'<a href="{url}">View post</a>', text)
 
     async def test_token_card_joined_when_the_message_cites_one(self):
         await self.inbox.handle_tweet(tweet_payload(text="CA " + MINT, mints=[WALLET, MINT]))
@@ -153,7 +153,7 @@ class TweetTest(InboxCase):
 
     async def test_empty_message_ignored(self):
         result = await self.inbox.handle_tweet(tweet_payload(id="", tweet="", text=""))
-        self.assertEqual(result["reason"], "message vide")
+        self.assertEqual(result["reason"], "empty message")
 
     async def test_console_mode(self):
         inbox = Inbox(self.cfg, self.tokens, self.sender, self.store, dry=True, clock=lambda: self.now)
@@ -168,28 +168,28 @@ class TokenSignalTest(InboxCase):
     async def test_off_by_default(self):
         self.cfg.extension.relay_tokens = False
         result = await self.inbox.handle(token_payload())
-        self.assertEqual((result["result"], result["reason"]), (IGNORED, "relais des tokens désactivé"))
+        self.assertEqual((result["result"], result["reason"]), (IGNORED, "token relay disabled"))
         self.assertEqual(self.tokens.lookups, 0)
 
     async def test_real_token_is_relayed(self):
         result = await self.inbox.handle(token_payload(author="@KrutzkyTrades", followers=8289))
         self.assertEqual((result["result"], result["symbol"]), (RELAYED, "$Moose"))
         text = self.sender.sent[0]
-        self.assertIn("📡 <b>Repéré sur J7Tracker</b>", text)
-        self.assertIn('👤 <a href="https://x.com/KrutzkyTrades">@KrutzkyTrades</a> · 8.3K abonnés', text)
+        self.assertIn("📡 <b>Spotted on J7Tracker</b>", text)
+        self.assertIn('👤 <a href="https://x.com/KrutzkyTrades">@KrutzkyTrades</a> · 8.3K followers', text)
         self.assertIn(f"<code>{MINT}</code>", text)
-        self.assertIn("Mcap : <b>$84.0K</b>", text)
+        self.assertIn("Mcap: <b>$84.0K</b>", text)
 
     async def test_same_token_not_relayed_twice(self):
         await self.inbox.handle(token_payload())
         again = await self.inbox.handle(token_payload())
-        self.assertIn("déjà relayé", again["reason"])
+        self.assertIn("already relayed", again["reason"])
         self.now += 7 * 3600
         self.assertEqual((await self.inbox.handle(token_payload()))["result"], RELAYED)
 
     async def test_address_that_is_not_a_token_is_dropped(self):
         result = await self.inbox.handle(token_payload(mint=WALLET))
-        self.assertEqual((result["result"], result["reason"]), (IGNORED, "pas un token connu"))
+        self.assertEqual((result["result"], result["reason"]), (IGNORED, "not a known token"))
         await self.inbox.handle(token_payload(mint=WALLET))
         self.assertEqual(self.tokens.lookups, 1)   # pas redemandée à chaque réaffichage
 
@@ -200,9 +200,9 @@ class TokenSignalTest(InboxCase):
 
     async def test_small_accounts_and_small_caps_filtered(self):
         result = await self.inbox.handle(token_payload(author="@petit", followers=231))
-        self.assertEqual(result["reason"], "auteur peu suivi (231 abonnés)")
+        self.assertEqual(result["reason"], "author with few followers (231)")
         self.cfg.extension.min_mcap_usd = 100_000
-        self.assertEqual((await self.inbox.handle(token_payload()))["reason"], "capitalisation trop petite")
+        self.assertEqual((await self.inbox.handle(token_payload()))["reason"], "market cap too small")
         self.assertEqual((await self.inbox.handle(token_payload(mint=OTHER)))["result"], RELAYED)
 
 
@@ -236,7 +236,7 @@ class HelpersTest(unittest.TestCase):
     def test_source_names(self):
         self.assertEqual(source_label("www.j7tracker.io"), "J7Tracker")
         self.assertEqual(source_label("exemple.com"), "exemple.com")
-        self.assertEqual(source_label(""), "l'extension")
+        self.assertEqual(source_label(""), "the extension")
 
     def test_messages_are_bounded(self):
         token = TokenInfo(symbol="<X>")

@@ -22,6 +22,27 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-06 : les deux bots parlent anglais (messages, réponses, journaux, erreurs)
+
+- **Branche :** `zig/textes-anglais`, posée sur `zig/baisse-avant-x2`. **Auteur :** zig, avec Claude.
+- **État :** sur la branche, pas encore fusionné.
+- **Ce qui change :** tout ce qui est *lu* passe en anglais, dans `pumpfun-calls-bot` et `abo-bot` : messages du channel (nouveau call, paliers, bilan
+  de la sélection, ajouts/retraits de callers), messages privés d'`abo-bot` (bienvenue, essai, paiement, rappels, accès terminé, réponses des commandes
+  d'administration), alertes au propriétaire, journaux, messages d'erreur de configuration, sorties de `run.py`, popup et description de l'extension Chrome,
+  noms des formules dans `abo-bot/config.toml` (« 1 month », « 3 months »). Les dates s'écrivent `2026-10-06`, la durée `6 d 5 h`.
+- **Ce qui ne change pas :** les commentaires du code, les explications de `config.toml`, les `.bat` et les documents (`CLAUDE.md`, ce fichier, `GUIDE-FUSION.md`,
+  README) restent en français. La logique, les réglages et les chiffres ne bougent pas.
+- **Commandes d'administration :** noms anglais (`/members`, `/gift`, `/remove`, `/status`, `/help` ; `/callers` et `/stats` inchangés). **Les anciens noms
+  français marchent toujours** (`/abonnes`, `/offrir`, `/retirer`, `/etat`, `/aide`, et pour les abonnés `/payer`, `/abonnement`, `/prix`) : `COMMAND_ALIASES`
+  dans `abobot/bot.py`. Un test le vérifie.
+- **À savoir :** les anciennes lignes déjà en base (raison d'un caller retiré, nom d'une formule déjà commandée) restent en français ; seuls les nouveaux
+  textes sont en anglais. Si tu veux « 1 month » aussi pour les commandes en cours, il n'y a rien à faire : elles expirent d'elles-mêmes.
+- **Annuler :** « Revert » de la pull request. Rien à défaire en base.
+- **Vérifié :** les deux suites de tests (189 pour `pumpfun-calls-bot`, 60 pour `abo-bot`), avec les textes attendus passés en anglais. Un balayage du code
+  ne trouve plus de texte français dans les chaînes affichées.
+- **Pas vérifié :** aucun envoi réel sur Telegram ; la popup de l'extension n'a pas été rouverte dans Chrome (recharge l'extension pour voir le nouveau texte) ;
+  les images et la vidéo des paliers étaient déjà en anglais et n'ont pas été touchées.
+
 ## 2026-10-05 : `pumpfun-calls-bot` : baisse habituelle avant le x2, affichée dans chaque call
 
 - **Branche :** `zig/baisse-avant-x2`, posée sur `zig/discord-signaux` (elle-même sur `zig/video-paliers`). Pull request à ouvrir :

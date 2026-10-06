@@ -70,13 +70,13 @@ class FilmTest(unittest.TestCase):
     def test_missing_program(self):
         with self.assertRaises(VideoError) as raised:
             Film("un-programme-qui-n-existe-pas", self.MOMENTS, fps=2).shoot(FakeScene())
-        self.assertIn("ne se lance pas", str(raised.exception))
+        self.assertIn("does not start", str(raised.exception))
 
     def test_failing_program(self):
         # Python à la place de ffmpeg : il refuse ces options et s'arrête avec une erreur
         with self.assertRaises(VideoError) as raised:
             Film(sys.executable, self.MOMENTS, fps=2).shoot(FakeScene())
-        self.assertIn("ffmpeg a échoué", str(raised.exception))
+        self.assertIn("ffmpeg failed", str(raised.exception))
 
     @unittest.skipUnless(FFMPEG, "ffmpeg n'est pas installé (paquet imageio-ffmpeg)")
     def test_makes_an_mp4_telegram_can_stream(self):

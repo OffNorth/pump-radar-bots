@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Calls Scanner</title>
@@ -22,16 +22,16 @@
 </head>
 <body>
   <h1>Calls Scanner</h1>
-  <div class="row"><span>Bot sur ce PC</span><span id="bot" class="dim">…</span></div>
+  <div class="row"><span>Bot on this PC</span><span id="bot" class="dim">…</span></div>
   <div class="row"><span></span><span id="accounts" class="dim"></span></div>
-  <label><input type="checkbox" id="enabled"> Envoyer au bot les messages des comptes suivis</label>
-  <div class="row"><span>Messages lus sur la page</span><span id="scanned">0</span></div>
-  <div class="row"><span>Envoyés au bot</span><span id="sent">0</span></div>
-  <div class="row"><span>Relayés sur Telegram</span><span id="relayed">0</span></div>
-  <p class="dim" style="margin: 10px 0 2px">Derniers envois</p>
+  <label><input type="checkbox" id="enabled"> Send the followed accounts' messages to the bot</label>
+  <div class="row"><span>Messages read on the page</span><span id="scanned">0</span></div>
+  <div class="row"><span>Sent to the bot</span><span id="sent">0</span></div>
+  <div class="row"><span>Relayed on Telegram</span><span id="relayed">0</span></div>
+  <p class="dim" style="margin: 10px 0 2px">Latest sends</p>
   <ul id="recent"></ul>
-  <button id="snapshot" type="button">Envoyer un aperçu de la page au bot</button>
-  <p id="note" class="dim">L'aperçu (structure et texte de l'onglet affiché) est enregistré sur ce PC, dans le dossier data du bot. Il sert à régler l'extension.</p>
+  <button id="snapshot" type="button">Send a page snapshot to the bot</button>
+  <p id="note" class="dim">The snapshot (structure and text of the visible tab) is saved on this PC, in the bot's data folder. It is used to tune the extension.</p>
   <script src="popup.js"></script>
 </body>
 </html>

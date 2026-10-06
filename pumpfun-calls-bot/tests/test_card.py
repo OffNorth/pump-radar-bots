@@ -189,7 +189,7 @@ class CardMakerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(opened(card.thumbnail).format, "JPEG")
 
     async def test_failed_video_leaves_the_image(self):
-        film = FakeFilm(error=RuntimeError("ffmpeg a échoué"))
+        film = FakeFilm(error=RuntimeError("ffmpeg failed"))
         with self.assertLogs("card", level="WARNING"):
             card = await CardMaker(Source(), mascot=None, film=film).build(CALL, 5.0, 5.2, 1900.0, video=True)
         self.assertEqual((card.video, card.thumbnail), (None, None))

@@ -32,6 +32,13 @@ ADMINS_REFRESH_S = 600.0
 MAX_TX_ATTEMPTS = 20
 
 
+# Anciens noms français des commandes, toujours acceptés : nom reçu -> nom principal (anglais)
+COMMAND_ALIASES = {
+    "/payer": "/pay", "/abonnement": "/subscription", "/prix": "/price", "/abonnes": "/members",
+    "/offrir": "/gift", "/retirer": "/remove", "/etat": "/status", "/aide": "/help",
+}
+
+
 def fmt_sol(lamports: int) -> str:
     return format((Decimal(lamports) / LAMPORTS_PER_SOL).normalize(), "f")
 
@@ -41,18 +48,18 @@ def fmt_left(seconds: float) -> str:
     days, rest = divmod(minutes, 1440)
     hours, mins = divmod(rest, 60)
     if days:
-        return f"{days} j {hours} h" if hours else f"{days} j"
+        return f"{days} d {hours} h" if hours else f"{days} d"
     if hours:
         return f"{hours} h {mins} min" if mins else f"{hours} h"
     return f"{mins} min"
 
 
 def fmt_days(days: float) -> str:
-    return f"{days:g} jour" + ("s" if days >= 2 else "")
+    return f"{days:g} day" + ("s" if days != 1 else "")
 
 
 def fmt_date(ts: float) -> str:
-    return time.strftime("%d/%m/%Y", time.localtime(ts))
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
 def is_present(member: dict) -> bool:
@@ -91,7 +98,7 @@ class Bot:
         chat = await self.tg.call("getChat", {"chat_id": self.cfg.telegram_chat_id})
         self.chat_id = chat["id"]
         self.chat_type = chat.get("type") or ""
-        self.chat_title = chat.get("title") or "le groupe"
+        self.chat_title = chat.get("title") or "the group"
         self.public = bool(chat.get("username"))
         await self.refresh_admins(force=True)
 
@@ -104,7 +111,7 @@ class Bot:
         except TelegramError as e:
             if not self.admins_ts:
                 raise
-            log.warning("Liste des administrateurs non rafraîchie : %s", e)
+            log.warning("Administrator list not refreshed: %s", e)
             return
         self.admins = {a["user"]["id"] for a in admins}
         owners = [a["user"]["id"] for a in admins if a.get("status") == "creator"]
@@ -117,7 +124,7 @@ class Bot:
 
     @property
     def place(self) -> str:
-        return "groupe" if self.is_group else "channel"
+        return "group" if self.is_group else "channel"
 
     # --- envois ---
 
@@ -128,27 +135,27 @@ class Bot:
             return True
         except TelegramError as e:
             if not e.unreachable_user:
-                log.warning("Message privé à %s non envoyé : %s", user_id, e)
+                log.warning("Private message to %s not sent: %s", user_id, e)
             return False
 
     async def tell_owner(self, text: str):
         if self.owner_id and not await self.dm(self.owner_id, text):
-            log.warning("Le propriétaire du groupe n'a pas ouvert le bot en privé : message non remis")
+            log.warning("The group owner has not opened the bot in private: message not delivered")
 
     def help_line(self) -> str:
-        return f"\n\nUn souci ? Contacte {html.escape(self.cfg.contact)}." if self.cfg.contact else ""
+        return f"\n\nAny problem? Contact {html.escape(self.cfg.contact)}." if self.cfg.contact else ""
 
     def plan_buttons(self) -> list[list[dict]]:
         return [[button(f"{p.label} · {fmt_sol(p.lamports)} SOL", f"plan:{i}")] for i, p in enumerate(self.cfg.plans)]
 
     def prices_text(self) -> str:
-        return "\n".join(f"• {html.escape(p.label)} : <b>{fmt_sol(p.lamports)} SOL</b>" for p in self.cfg.plans)
+        return "\n".join(f"• {html.escape(p.label)}: <b>{fmt_sol(p.lamports)} SOL</b>" for p in self.cfg.plans)
 
     def status_text(self, m: Member, now: float) -> str:
         if m.until <= now:
-            return "⛔ Ton accès est terminé."
-        kind = "✅ Abonnement actif" if m.paid else "🎁 Essai gratuit"
-        return f"{kind} : encore <b>{fmt_left(m.until - now)}</b> (jusqu'au {fmt_date(m.until)})."
+            return "⛔ Your access has ended."
+        kind = "✅ Active subscription" if m.paid else "🎁 Free trial"
+        return f"{kind}: <b>{fmt_left(m.until - now)}</b> left (until {fmt_date(m.until)})."
 
     # --- accès ---
 
@@ -166,7 +173,7 @@ class Bot:
             return False
         m.trial_used, m.until, m.reminded_h = 1, now + self.cfg.trial_days * DAY_S, None
         self.store.update(m.user_id, trial_used=1, until=m.until, reminded_h=None)
-        log.info("Essai gratuit démarré pour %s (%s)", m.shown, m.user_id)
+        log.info("Free trial started for %s (%s)", m.shown, m.user_id)
         return True
 
     async def in_chat(self, m: Member) -> bool:
@@ -192,7 +199,7 @@ class Bot:
                 "createChatInviteLink", {"chat_id": self.chat_id, "member_limit": 1, "name": f"abo {m.user_id}"[:32]}
             )
         except TelegramError as e:
-            log.error("Lien d'invitation impossible (le bot doit pouvoir inviter) : %s", e)
+            log.error("Cannot create invite link (the bot must be allowed to invite): %s", e)
             return None
         m.invite_link = link["invite_link"]
         self.store.update(m.user_id, invite_link=m.invite_link)
@@ -204,15 +211,15 @@ class Bot:
             return [], ""
         link = await self.invite(m)
         if not link:
-            return [], "\n\nJe n'arrive pas à créer ton lien d'entrée pour le moment : réessaie avec /start." + self.help_line()
-        return [[{"text": f"🚪 Entrer dans le {self.place}", "url": link}]], "\n\nTon lien d'entrée est personnel : il ne marche qu'une fois."
+            return [], "\n\nI can't create your entry link right now: try again with /start." + self.help_line()
+        return [[{"text": f"🚪 Enter the {self.place}", "url": link}]], "\n\nYour entry link is personal: it only works once."
 
     async def kick(self, user_id: int) -> bool:
         """Sort la personne sans la bannir : elle pourra revenir en payant."""
         try:
             await self.tg.call("banChatMember", {"chat_id": self.chat_id, "user_id": user_id})
         except TelegramError as e:
-            log.error("Impossible de retirer %s (le bot doit pouvoir bannir) : %s", user_id, e)
+            log.error("Cannot remove %s (the bot must be allowed to ban): %s", user_id, e)
             return False
         self.store.update(user_id, in_chat=0)
         for _ in range(2):
@@ -220,7 +227,7 @@ class Bot:
                 await self.tg.call("unbanChatMember", {"chat_id": self.chat_id, "user_id": user_id, "only_if_banned": True})
                 break
             except TelegramError as e:
-                log.error("%s est sorti mais reste banni, à débannir à la main si ça dure : %s", user_id, e)
+                log.error("%s was removed but is still banned, unban by hand if it lasts: %s", user_id, e)
         return True
 
     def needs_deposit(self, m: Member) -> bool:
@@ -229,14 +236,14 @@ class Bot:
 
     def trial_offer_text(self, intro: str) -> str:
         return (
-            f"{intro}\n\nPour entrer dans <b>{html.escape(self.chat_title)}</b>, active ton essai de "
-            f"<b>{fmt_days(self.cfg.trial_days)}</b> avec un dépôt de <b>{fmt_sol(self.cfg.trial_deposit_lamports)} SOL</b>.\n\n"
-            "Ce dépôt est <b>déduit de ton premier abonnement</b>. Un seul essai par wallet."
-            f"\n\nFormules ensuite :\n{self.prices_text()}{self.help_line()}"
+            f"{intro}\n\nTo get into <b>{html.escape(self.chat_title)}</b>, activate your <b>{fmt_days(self.cfg.trial_days)}</b> trial "
+            f"with a deposit of <b>{fmt_sol(self.cfg.trial_deposit_lamports)} SOL</b>.\n\n"
+            "This deposit is <b>deducted from your first subscription</b>. One trial per wallet."
+            f"\n\nPlans afterwards:\n{self.prices_text()}{self.help_line()}"
         )
 
     def trial_buttons(self) -> list[list[dict]]:
-        return [[button(f"🎁 Activer l'essai · {fmt_sol(self.cfg.trial_deposit_lamports)} SOL", "trial")]]
+        return [[button(f"🎁 Activate trial · {fmt_sol(self.cfg.trial_deposit_lamports)} SOL", "trial")]]
 
     async def offer(self, m: Member, intro: str, reach_id: int | None = None):
         if self.needs_deposit(m):
@@ -244,18 +251,18 @@ class Bot:
             return
         await self.dm(
             reach_id or m.user_id,
-            f"{intro}\n\nPour revenir dans <b>{html.escape(self.chat_title)}</b>, choisis une formule :\n"
+            f"{intro}\n\nTo come back to <b>{html.escape(self.chat_title)}</b>, choose a plan:\n"
             f"{self.prices_text()}{self.help_line()}",
             self.plan_buttons(),
         )
 
     def welcome_text(self, m: Member) -> str:
         return (
-            f"👋 Bienvenue ! Tu as <b>{fmt_days(self.cfg.trial_days)} d'essai gratuit</b> sur "
-            f"<b>{html.escape(self.chat_title)}</b>, jusqu'au {fmt_date(m.until)}.\n\n"
-            f"Ensuite, l'accès est payant :\n{self.prices_text()}\n\n"
-            f"Sans abonnement à la fin de l'essai, tu es retiré du {self.place} automatiquement. "
-            "Je te préviens avant."
+            f"👋 Welcome! You have a <b>{fmt_days(self.cfg.trial_days)} free trial</b> on "
+            f"<b>{html.escape(self.chat_title)}</b>, until {fmt_date(m.until)}.\n\n"
+            f"After that, access is paid:\n{self.prices_text()}\n\n"
+            f"Without a subscription at the end of the trial, you are removed from the {self.place} automatically. "
+            "I'll warn you beforehand."
         )
 
     async def on_join(self, user: dict, reach_id: int | None = None):
@@ -270,14 +277,14 @@ class Bot:
         if m.until > now:
             self.store.update(m.user_id, in_chat=1)
             if started:
-                await self.dm(reach_id or m.user_id, self.welcome_text(m), [[button("💳 Voir les abonnements", "plans")]])
+                await self.dm(reach_id or m.user_id, self.welcome_text(m), [[button("💳 View plans", "plans")]])
             return
         if await self.kick(m.user_id):
-            log.info("%s (%s) est entré sans accès : retiré", m.shown, m.user_id)
+            log.info("%s (%s) joined without access: removed", m.shown, m.user_id)
             if self.needs_deposit(m):
-                intro = f"⛔ Tu n'as pas encore d'accès : je t'ai retiré du {self.place}."
+                intro = f"⛔ You don't have access yet: I removed you from the {self.place}."
             else:
-                intro = f"⛔ Ton accès est terminé : je t'ai retiré du {self.place}."
+                intro = f"⛔ Your access has ended: I removed you from the {self.place}."
             await self.offer(m, intro)
 
     async def on_join_request(self, request: dict):
@@ -292,19 +299,19 @@ class Bot:
         try:
             await self.tg.call(method, {"chat_id": self.chat_id, "user_id": m.user_id})
         except TelegramError as e:
-            log.warning("Demande d'entrée de %s non traitée : %s", m.user_id, e)
+            log.warning("Join request from %s not processed: %s", m.user_id, e)
             return
         # Telegram laisse écrire à l'auteur d'une demande même s'il n'a jamais ouvert le bot
         reach = request.get("user_chat_id") or m.user_id
         if started:
-            await self.dm(reach, self.welcome_text(m), [[button("💳 Voir les abonnements", "plans")]])
+            await self.dm(reach, self.welcome_text(m), [[button("💳 View plans", "plans")]])
         elif not allowed and self.needs_deposit(m):
-            await self.offer(m, "👋 Bienvenue !", reach)
+            await self.offer(m, "👋 Welcome!", reach)
         elif not allowed:
             await self.dm(
                 reach,
-                f"⛔ Ton accès à <b>{html.escape(self.chat_title)}</b> est terminé.\n\n"
-                f"Choisis une formule pour revenir :\n{self.prices_text()}{self.help_line()}",
+                f"⛔ Your access to <b>{html.escape(self.chat_title)}</b> has ended.\n\n"
+                f"Choose a plan to come back:\n{self.prices_text()}{self.help_line()}",
                 self.plan_buttons(),
             )
 
@@ -319,15 +326,15 @@ class Bot:
             return
         if self.start_trial(m, now):
             buttons, note = await self.entry_buttons(m)
-            await self.dm(m.user_id, self.welcome_text(m) + note, buttons + [[button("💳 Voir les abonnements", "plans")]])
+            await self.dm(m.user_id, self.welcome_text(m) + note, buttons + [[button("💳 View plans", "plans")]])
         elif m.until > now:
             buttons, note = await self.entry_buttons(m)
-            label = "➕ Prolonger" if m.paid else "💳 Voir les abonnements"
+            label = "➕ Extend" if m.paid else "💳 View plans"
             await self.dm(m.user_id, self.status_text(m, now) + note, buttons + [[button(label, "plans")]])
         elif self.needs_deposit(m):
-            await self.offer(m, "👋 Bienvenue !")
+            await self.offer(m, "👋 Welcome!")
         else:
-            intro = "⛔ Ton abonnement est terminé." if m.paid else "⛔ Ton essai gratuit est terminé."
+            intro = "⛔ Your subscription has ended." if m.paid else "⛔ Your free trial has ended."
             await self.offer(m, intro)
 
     async def send_plans(self, user: dict):
@@ -335,8 +342,8 @@ class Bot:
         m = self.store.touch(user, now)
         await self.dm(
             m.user_id,
-            f"{self.status_text(m, now)}\n\nFormules pour <b>{html.escape(self.chat_title)}</b> :\n{self.prices_text()}\n\n"
-            "Le temps acheté s'ajoute à ce qu'il te reste.",
+            f"{self.status_text(m, now)}\n\nPlans for <b>{html.escape(self.chat_title)}</b>:\n{self.prices_text()}\n\n"
+            "Time you buy is added to what you have left.",
             self.plan_buttons(),
         )
 
@@ -351,14 +358,14 @@ class Bot:
     def pay_text(self, head: str, lamports: int, note: str = "") -> str:
         """Consigne de paiement commune aux abonnements et au dépôt d'essai."""
         return (
-            f"{head}, envoie <b>exactement</b> :\n\n"
-            f"<code>{fmt_sol(lamports)}</code> SOL\n\nà cette adresse (appuie pour copier) :\n\n"
+            f"{head}, send <b>exactly</b>:\n\n"
+            f"<code>{fmt_sol(lamports)}</code> SOL\n\nto this address (tap to copy):\n\n"
             f"<code>{self.cfg.wallet}</code>\n\n"
-            "⚠️ C'est ce montant précis qui me dit que le paiement vient de toi : à la décimale près, "
-            "ni plus ni moins. Envoie depuis un wallet (Phantom, Solflare…), pas depuis un exchange "
-            f"qui retire ses frais du montant.{note}\n\n"
-            f"Le montant est réservé pendant {fmt_left(self.cfg.order_minutes * 60)}. "
-            f"Je valide tout seul, environ une minute après ton envoi.{self.help_line()}"
+            "⚠️ This exact amount is how I know the payment comes from you: to the last decimal, "
+            "no more, no less. Send from a wallet (Phantom, Solflare…), not from an exchange "
+            f"that takes its fees out of the amount.{note}\n\n"
+            f"The amount is reserved for {fmt_left(self.cfg.order_minutes * 60)}. "
+            f"I confirm it automatically, about a minute after you send it.{self.help_line()}"
         )
 
     async def order(self, user: dict, index: int):
@@ -381,8 +388,8 @@ class Bot:
             ).lamports
         note = ""
         if m.credit_lamports:
-            note = f"\n\n🎁 Ton dépôt d'essai ({fmt_sol(m.credit_lamports)} SOL) est déjà déduit de ce prix."
-        await self.dm(m.user_id, self.pay_text(f"Pour <b>{html.escape(plan.label)}</b>", lamports, note))
+            note = f"\n\n🎁 Your trial deposit ({fmt_sol(m.credit_lamports)} SOL) is already deducted from this price."
+        await self.dm(m.user_id, self.pay_text(f"For <b>{html.escape(plan.label)}</b>", lamports, note))
 
     async def order_trial(self, user: dict):
         """Bouton « Activer l'essai » : donne le montant du dépôt à envoyer."""
@@ -398,24 +405,24 @@ class Bot:
             lamports = current.lamports
         else:
             lamports = self.store.create_order(
-                m.user_id, "Dépôt d'essai", self.cfg.trial_days,
+                m.user_id, "Trial deposit", self.cfg.trial_days,
                 self.unique_amount(self.cfg.trial_deposit_lamports, now), now, expires, kind=TRIAL,
             ).lamports
-        note = "\n\n🎁 Ce dépôt est déduit de ton premier abonnement. Un seul essai par wallet."
-        head = f"Pour activer ton essai de <b>{fmt_days(self.cfg.trial_days)}</b>"
+        note = "\n\n🎁 This deposit is deducted from your first subscription. One trial per wallet."
+        head = f"To activate your <b>{fmt_days(self.cfg.trial_days)}</b> trial"
         await self.dm(m.user_id, self.pay_text(head, lamports, note))
 
     async def on_private(self, message: dict):
         user = message["from"]
         command, _, arg = (message.get("text") or "").strip().partition(" ")
-        command = command.split("@")[0].lower()
+        command = COMMAND_ALIASES.get(command.split("@")[0].lower(), command.split("@")[0].lower())
         if command == "/start":
             await self.cmd_start(user)
-        elif command in ("/payer", "/abonnement", "/prix"):
+        elif command in ("/plans", "/pay", "/subscription", "/price"):
             await self.send_plans(user)
         elif command == "/id":
-            await self.dm(user["id"], f"Ton identifiant Telegram : <code>{user['id']}</code>")
-        elif command in ("/abonnes", "/offrir", "/retirer", "/callers", "/stats", "/etat", "/aide"):
+            await self.dm(user["id"], f"Your Telegram ID: <code>{user['id']}</code>")
+        elif command in ("/members", "/gift", "/remove", "/callers", "/stats", "/status", "/help"):
             await self.refresh_admins()
             if user["id"] in self.admins:
                 await self.admin_command(user["id"], command, arg.split())
@@ -439,15 +446,15 @@ class Bot:
 
     def admin_help(self) -> str:
         return (
-            f"🛡 Tu es administrateur de <b>{html.escape(self.chat_title)}</b> : tu n'as rien à payer.\n\n"
-            "/abonnes : qui est en essai, abonné, expiré\n"
-            "/offrir <code>@pseudo 30</code> : ajouter des jours à quelqu'un (ou son identifiant)\n"
-            "/retirer <code>@pseudo</code> : couper l'accès de quelqu'un et le sortir\n\n"
-            "/callers : combien de callers sont suivis, et lesquels\n"
-            "/stats : calls relayés, taux de x2 observé, abonnés\n"
-            "/etat : le bot des calls est-il en marche ?\n"
-            "/aide : cette liste\n\n"
-            "Je te préviens ici à chaque paiement."
+            f"🛡 You are an administrator of <b>{html.escape(self.chat_title)}</b>: you have nothing to pay.\n\n"
+            "/members: who is on trial, subscribed, expired\n"
+            "/gift <code>@username 30</code>: add days to someone (or use their ID)\n"
+            "/remove <code>@username</code>: cut someone's access and remove them\n\n"
+            "/callers: how many callers are followed, and which ones\n"
+            "/stats: calls relayed, observed x2 rate, subscribers\n"
+            "/status: is the calls bot running?\n"
+            "/help: this list\n\n"
+            "I notify you here on every payment."
         )
 
     def find(self, who: str) -> Member | None:
@@ -455,45 +462,45 @@ class Bot:
 
     async def admin_command(self, admin_id: int, command: str, args: list[str]):
         now = self.now()
-        if command == "/abonnes":
+        if command == "/members":
             await self.dm(admin_id, self.members_text(now))
             return
-        if command == "/aide":
+        if command == "/help":
             await self.dm(admin_id, self.admin_help())
             return
-        if command in ("/callers", "/stats", "/etat"):
+        if command in ("/callers", "/stats", "/status"):
             await self.dm(admin_id, self.calls_report(command, now))
             return
         m = self.find(args[0]) if args else None
         if m is None:
             await self.dm(
                 admin_id,
-                "Je ne connais pas cette personne : elle doit avoir ouvert le bot ou être entrée "
-                f"dans le {self.place}. Elle obtient son identifiant avec /id.",
+                "I don't know this person: they must have opened the bot or joined "
+                f"the {self.place}. They can get their ID with /id.",
             )
             return
-        if command == "/offrir":
+        if command == "/gift":
             try:
                 days = float(args[1].replace(",", "."))
             except (IndexError, ValueError):
                 days = 0.0
             if days <= 0:
-                await self.dm(admin_id, "Usage : /offrir <code>@pseudo 30</code> (le nombre de jours)")
+                await self.dm(admin_id, "Usage: /gift <code>@username 30</code> (number of days)")
                 return
             m.until = max(now, m.until) + days * DAY_S
             self.store.update(m.user_id, until=m.until, trial_used=1, paid=1, reminded_h=None)
             buttons, note = await self.entry_buttons(m)
-            await self.dm(m.user_id, f"🎁 {fmt_days(days)} d'accès offerts. " + self.status_text(m, now) + note, buttons)
-            await self.dm(admin_id, f"✅ {html.escape(m.shown)} : accès jusqu'au {fmt_date(m.until)}.")
+            await self.dm(m.user_id, f"🎁 {fmt_days(days)} of access gifted. " + self.status_text(m, now) + note, buttons)
+            await self.dm(admin_id, f"✅ {html.escape(m.shown)}: access until {fmt_date(m.until)}.")
         else:
             self.store.update(m.user_id, until=now, trial_used=1)
             kicked = await self.kick(m.user_id)
-            await self.dm(admin_id, f"✅ Accès de {html.escape(m.shown)} coupé" + ("." if kicked else ", mais je n'ai pas pu le sortir."))
+            await self.dm(admin_id, f"✅ Access for {html.escape(m.shown)} cut" + ("." if kicked else ", but I could not remove them."))
 
     # --- ce que fait le bot des calls (lecture seule de sa mémoire) ---
 
     def calls_report(self, command: str, now: float) -> str:
-        """Texte de /callers, /stats ou /etat. Une base introuvable ou illisible donne un message clair, jamais une erreur."""
+        """Text of /callers, /stats or /status. Une base introuvable ou illisible donne un message clair, jamais une erreur."""
         try:
             if command == "/callers":
                 return self.callers_text(now)
@@ -507,31 +514,31 @@ class Bot:
         settings = callsinfo.calls_settings(self.cfg.calls_db_path)
         info = callsinfo.callers_overview(self.cfg.calls_db_path, settings.min_x2_pct)
         if info.selection_ts:
-            when = f"Dernière sélection complète : il y a {fmt_left(now - info.selection_ts)} ({fmt_date(info.selection_ts)})."
+            when = f"Last full selection: {fmt_left(now - info.selection_ts)} ago ({fmt_date(info.selection_ts)})."
         else:
-            when = "Aucune sélection complète pour l'instant (le bot des calls vient de démarrer ?)."
+            when = "No full selection yet (did the calls bot just start?)."
         lines = [
-            f"👥 <b>{len(info.followed)} callers suivis</b> (au moins {settings.min_x2_pct:.0f} % de x2) sur {info.judged} jugés.",
+            f"👥 <b>{len(info.followed)} callers followed</b> (at least {settings.min_x2_pct:.0f}% x2) out of {info.judged} judged.",
             when,
         ]
         if info.below_threshold:
             # Retenus avec un ancien seuil : le bot des calls ne relaie déjà plus leurs calls, la base les retire à la prochaine sélection
             if info.selection_ts and info.selection_ts + settings.refresh_hours * 3600 > now:
-                eta = f"dans environ {fmt_left(info.selection_ts + settings.refresh_hours * 3600 - now)}"
+                eta = f"in about {fmt_left(info.selection_ts + settings.refresh_hours * 3600 - now)}"
             else:
-                eta = "très bientôt"
+                eta = "very soon"
             lines.append(
-                f"⏳ {info.below_threshold} autres avaient été retenus avec un ancien seuil : leurs calls ne sont plus relayés, "
-                f"ils seront retirés de la liste à la prochaine sélection ({eta})."
+                f"⏳ {info.below_threshold} others were selected under an old threshold: their calls are no longer relayed, "
+                f"they will be removed from the list at the next selection ({eta})."
             )
         lines.append("")
         for i, c in enumerate(info.followed[:shown], start=1):
-            lines.append(f"{i}. <b>{html.escape(c.name)}</b> · {c.x2_pct or 0:.0f} % de x2 · {c.calls or 0} calls")
+            lines.append(f"{i}. <b>{html.escape(c.name)}</b> · {c.x2_pct or 0:.0f}% x2 · {c.calls or 0} calls")
         if len(info.followed) > shown:
-            lines.append(f"… et {len(info.followed) - shown} autres")
+            lines.append(f"… and {len(info.followed) - shown} more")
         if not info.followed:
-            lines.append("Aucun caller ne remplit les critères pour l'instant.")
-        lines.append(f"\nLa liste se met à jour toute seule : le bot des calls rejuge tout le monde toutes les {settings.refresh_hours:g} h.")
+            lines.append("No caller meets the criteria right now.")
+        lines.append(f"\nThe list updates itself: the calls bot re-judges everyone every {settings.refresh_hours:g} h.")
         return "\n".join(lines)
 
     def stats_text(self, now: float) -> str:
@@ -540,42 +547,42 @@ class Bot:
         active = [m for m in members if m.until > now]
         payments, total = self.store.revenue()
         lines = [
-            "📊 <b>Calls relayés</b>",
-            f"• dernières 24 h : <b>{act.relayed_24h}</b>",
-            f"• 7 derniers jours : <b>{act.relayed_7d}</b>",
+            "📊 <b>Calls relayed</b>",
+            f"• last 24 h: <b>{act.relayed_24h}</b>",
+            f"• last 7 days: <b>{act.relayed_7d}</b>",
         ]
         if act.rate_calls >= callsinfo.MIN_CALLS_FOR_RATE:
             lines.append(
-                f"• montés à x2 ou plus : <b>{act.rate_x2} sur {act.rate_calls}</b> ({100 * act.rate_x2 / act.rate_calls:.0f} %), "
-                f"à x5 ou plus : {act.rate_x5} ({100 * act.rate_x5 / act.rate_calls:.0f} %)"
+                f"• reached x2 or more: <b>{act.rate_x2} of {act.rate_calls}</b> ({100 * act.rate_x2 / act.rate_calls:.0f}%), "
+                f"x5 or more: {act.rate_x5} ({100 * act.rate_x5 / act.rate_calls:.0f}%)"
             )
-            lines.append("  <i>(calls relayés il y a 3 à 7 jours, suivi de 72 h terminé ; « x2 » = le prix a touché x2 depuis le prix du call)</i>")
+            lines.append("  <i>(calls relayed 3 to 7 days ago, 72 h tracking finished; \"x2\" = the price touched x2 from the call price)</i>")
         else:
-            lines.append(f"• taux de x2 : pas encore assez de recul ({act.rate_calls} calls de plus de 3 jours, il en faut {callsinfo.MIN_CALLS_FOR_RATE})")
+            lines.append(f"• x2 rate: not enough history yet ({act.rate_calls} calls older than 3 days, {callsinfo.MIN_CALLS_FOR_RATE} needed)")
         lines += [
             "",
-            "👥 <b>Abonnés</b>",
-            f"• {sum(1 for m in active if not m.paid)} en essai, {sum(1 for m in active if m.paid)} abonnés, {len(members) - len(active)} expirés",
-            f"• {payments} paiements, {fmt_sol(total)} SOL encaissés",
+            "👥 <b>Subscribers</b>",
+            f"• {sum(1 for m in active if not m.paid)} on trial, {sum(1 for m in active if m.paid)} subscribed, {len(members) - len(active)} expired",
+            f"• {payments} payments, {fmt_sol(total)} SOL collected",
         ]
         return "\n".join(lines)
 
     def health_text(self, now: float) -> str:
         h = callsinfo.health(self.cfg.calls_db_path, callsinfo.calls_settings(self.cfg.calls_db_path).min_x2_pct)
-        lines = ["🩺 <b>État du bot des calls</b>"]
+        lines = ["🩺 <b>Calls bot status</b>"]
         if h.feed_ts is None:
-            lines.append("• ⚠️ Il n'a encore rien lu sur pump.fun (pas lancé ?).")
+            lines.append("• ⚠️ It has not read anything from pump.fun yet (not started?).")
         elif now - h.feed_ts > callsinfo.FEED_STALE_S:
-            lines.append(f"• ⚠️ Dernier call vu sur pump.fun il y a <b>{fmt_left(now - h.feed_ts)}</b> : le bot des calls semble arrêté ou bloqué.")
+            lines.append(f"• ⚠️ Last call seen on pump.fun <b>{fmt_left(now - h.feed_ts)}</b> ago: the calls bot seems stopped or blocked.")
         else:
-            lines.append(f"• ✅ En marche : dernier call vu sur pump.fun il y a {fmt_left(now - h.feed_ts)}.")
+            lines.append(f"• ✅ Running: last call seen on pump.fun {fmt_left(now - h.feed_ts)} ago.")
         lines.append(
-            f"• Dernier call relayé dans le channel : il y a {fmt_left(now - h.last_relayed_ts)}." if h.last_relayed_ts
-            else "• Aucun call relayé pour l'instant."
+            f"• Last call relayed in the channel: {fmt_left(now - h.last_relayed_ts)} ago." if h.last_relayed_ts
+            else "• No call relayed yet."
         )
         lines.append(
-            f"• Dernière sélection des callers : il y a {fmt_left(now - h.selection_ts)}, {h.followed} callers suivis." if h.selection_ts
-            else f"• Sélection des callers en cours (première fois) : {h.followed} callers retenus pour l'instant."
+            f"• Last caller selection: {fmt_left(now - h.selection_ts)} ago, {h.followed} callers followed." if h.selection_ts
+            else f"• Caller selection in progress (first time): {h.followed} callers selected so far."
         )
         return "\n".join(lines)
 
@@ -584,15 +591,15 @@ class Bot:
         active = [m for m in members if m.until > now]
         payments, total = self.store.revenue()
         lines = [
-            f"👥 <b>{len(members)}</b> personnes suivies : {sum(1 for m in active if not m.paid)} en essai, "
-            f"{sum(1 for m in active if m.paid)} abonnées, {len(members) - len(active)} expirées.",
-            f"💰 {payments} paiements, {fmt_sol(total)} SOL.",
+            f"👥 <b>{len(members)}</b> people tracked: {sum(1 for m in active if not m.paid)} on trial, "
+            f"{sum(1 for m in active if m.paid)} subscribed, {len(members) - len(active)} expired.",
+            f"💰 {payments} payments, {fmt_sol(total)} SOL.",
         ]
         if active:
-            lines.append("\nProchaines échéances :")
+            lines.append("\nUpcoming expirations:")
         for m in active[:30]:
-            kind = "abonné" if m.paid else "essai"
-            lines.append(f"• {html.escape(m.shown)} (<code>{m.user_id}</code>) : {kind}, encore {fmt_left(m.until - now)}")
+            kind = "subscribed" if m.paid else "trial"
+            lines.append(f"• {html.escape(m.shown)} (<code>{m.user_id}</code>): {kind}, {fmt_left(m.until - now)} left")
         return "\n".join(lines)
 
     # --- ce que Telegram signale ---
@@ -644,9 +651,9 @@ class Bot:
                 if self.start_trial(m, now):
                     continue  # ancien administrateur redevenu simple membre
                 if await self.kick(m.user_id):
-                    log.info("Accès de %s (%s) terminé : retiré", m.shown, m.user_id)
-                    intro = "⛔ Ton abonnement est terminé" if m.paid else "⛔ Ton essai gratuit est terminé"
-                    await self.offer(m, f"{intro} : je t'ai retiré du {self.place}.")
+                    log.info("Access of %s (%s) ended: removed", m.shown, m.user_id)
+                    intro = "⛔ Your subscription has ended" if m.paid else "⛔ Your free trial has ended"
+                    await self.offer(m, f"{intro}: I removed you from the {self.place}.")
                 continue
             due = [h for h in self.cfg.reminder_hours if left <= h * 3600 and (m.reminded_h is None or h < m.reminded_h)]
             if due:
@@ -654,25 +661,25 @@ class Bot:
                 await self.remind(m, left)
 
     async def remind(self, m: Member, left: float):
-        what = "Ton abonnement" if m.paid else "Ton essai gratuit"
+        what = "Your subscription" if m.paid else "Your free trial"
         sent = await self.dm(
             m.user_id,
-            f"⏳ {what} sur <b>{html.escape(self.chat_title)}</b> se termine dans <b>{fmt_left(left)}</b>.\n\n"
-            f"Pour rester, choisis une formule :\n{self.prices_text()}",
+            f"⏳ {what} on <b>{html.escape(self.chat_title)}</b> ends in <b>{fmt_left(left)}</b>.\n\n"
+            f"To stay, choose a plan:\n{self.prices_text()}",
             self.plan_buttons(),
         )
         if sent or not (self.is_group and self.cfg.remind_in_group):
             return
         # Jamais ouvert le bot en privé : le rappel passe par le groupe
-        mention = f'<a href="tg://user?id={m.user_id}">{html.escape(m.name or m.username or "toi")}</a>'
+        mention = f'<a href="tg://user?id={m.user_id}">{html.escape(m.name or m.username or "you")}</a>'
         try:
             await self.tg.send(
                 self.chat_id,
-                f"⏳ {mention}, ton accès se termine dans <b>{fmt_left(left)}</b>. "
-                f"Pour rester, écris-moi en privé : @{self.username}",
+                f"⏳ {mention}, your access ends in <b>{fmt_left(left)}</b>. "
+                f"To stay, message me in private: @{self.username}",
             )
         except TelegramError as e:
-            log.warning("Rappel dans le groupe non envoyé : %s", e)
+            log.warning("Reminder in the group not sent: %s", e)
 
     async def check_payments(self):
         """Lit les nouvelles transactions du wallet et crédite celles qui règlent une commande."""
@@ -694,8 +701,8 @@ class Bot:
                     self._stuck = (signature, attempts)
                     if attempts < MAX_TX_ATTEMPTS:
                         raise  # on reprendra ici au prochain passage
-                    log.error("Transaction %s illisible après %d essais : ignorée", signature, attempts)
-                    await self.tell_owner(f"⚠️ Transaction illisible, à vérifier à la main :\n<code>{signature}</code>")
+                    log.error("Transaction %s unreadable after %d attempts: ignored", signature, attempts)
+                    await self.tell_owner(f"⚠️ Unreadable transaction, check by hand:\n<code>{signature}</code>")
                     payment = None
                 if payment:
                     await self.credit(payment)
@@ -706,17 +713,17 @@ class Bot:
         if m.trial_used or self.store.sender_has_trial(payment.sender):
             # Le paiement est noté mais n'active rien : l'administrateur décide (remboursement ou /offrir)
             self.store.record_payment(payment, now)
-            log.warning("Dépôt d'essai refusé pour %s (%s) : essai déjà utilisé", m.shown, m.user_id)
+            log.warning("Trial deposit refused for %s (%s): trial already used", m.shown, m.user_id)
             await self.dm(
                 m.user_id,
-                "⚠️ J'ai bien reçu ton dépôt, mais cet essai a déjà été utilisé (par toi ou depuis ce wallet), "
-                f"donc je ne le réactive pas.{self.help_line()}",
+                "⚠️ I received your deposit, but this trial has already been used (by you or from this wallet), "
+                f"so I am not reactivating it.{self.help_line()}",
                 self.plan_buttons(),
             )
             await self.tell_owner(
-                f"⚠️ Dépôt d'essai de <b>{fmt_sol(payment.lamports)} SOL</b> refusé : essai déjà utilisé.\n"
-                f"Membre : {html.escape(m.shown)} (<code>{m.user_id}</code>)\nDe : <code>{payment.sender}</code>\n"
-                f"Transaction : <code>{payment.signature}</code>\n\nÀ rembourser, ou /offrir <code>@pseudo 30</code>."
+                f"⚠️ Trial deposit of <b>{fmt_sol(payment.lamports)} SOL</b> refused: trial already used.\n"
+                f"Member: {html.escape(m.shown)} (<code>{m.user_id}</code>)\nFrom: <code>{payment.sender}</code>\n"
+                f"Transaction: <code>{payment.signature}</code>\n\nRefund it, or /gift <code>@username 30</code>."
             )
             return
         until = now + self.cfg.trial_days * DAY_S
@@ -725,18 +732,18 @@ class Bot:
         self.store.record_payment(payment, now, order, until, credit)
         m.until, m.trial_used, m.credit_lamports = until, 1, m.credit_lamports + credit
         log.info(
-            "Dépôt d'essai de %s SOL : %s (%s) essai jusqu'au %s", fmt_sol(payment.lamports), m.shown, m.user_id, fmt_date(until)
+            "Trial deposit of %s SOL: %s (%s) trial until %s", fmt_sol(payment.lamports), m.shown, m.user_id, fmt_date(until)
         )
         buttons, note = await self.entry_buttons(m)
         await self.dm(
             m.user_id,
-            f"✅ Dépôt reçu, ton essai est activé !\n\n{self.status_text(m, now)}\n\n"
-            f"Ton dépôt de <b>{fmt_sol(credit)} SOL</b> sera déduit de ton premier abonnement.{note}",
-            buttons + [[button("💳 Voir les abonnements", "plans")]],
+            f"✅ Deposit received, your trial is active!\n\n{self.status_text(m, now)}\n\n"
+            f"Your deposit of <b>{fmt_sol(credit)} SOL</b> will be deducted from your first subscription.{note}",
+            buttons + [[button("💳 View plans", "plans")]],
         )
         await self.tell_owner(
-            f"🎁 Dépôt d'essai de <b>{fmt_sol(payment.lamports)} SOL</b> : {html.escape(m.shown)} "
-            f"(<code>{m.user_id}</code>), essai jusqu'au {fmt_date(until)}."
+            f"🎁 Trial deposit of <b>{fmt_sol(payment.lamports)} SOL</b>: {html.escape(m.shown)} "
+            f"(<code>{m.user_id}</code>), trial until {fmt_date(until)}."
         )
 
     async def credit(self, payment: Payment):
@@ -745,11 +752,11 @@ class Bot:
         if order is None:
             self.store.record_payment(payment, now)
             if payment.lamports >= DUST_LAMPORTS:
-                log.warning("Paiement de %s SOL non attribué (%s)", fmt_sol(payment.lamports), payment.signature)
+                log.warning("Payment of %s SOL not matched (%s)", fmt_sol(payment.lamports), payment.signature)
                 await self.tell_owner(
-                    f"⚠️ Reçu <b>{fmt_sol(payment.lamports)} SOL</b> qui ne correspond à aucune commande.\n"
-                    f"De : <code>{payment.sender}</code>\nTransaction : <code>{payment.signature}</code>\n\n"
-                    "Si c'est un membre qui s'est trompé de montant : /offrir <code>@pseudo 30</code>"
+                    f"⚠️ Received <b>{fmt_sol(payment.lamports)} SOL</b> that matches no order.\n"
+                    f"From: <code>{payment.sender}</code>\nTransaction: <code>{payment.signature}</code>\n\n"
+                    "If it is a member who sent the wrong amount: /gift <code>@username 30</code>"
                 )
             return
         m = self.store.member(order.user_id)
@@ -759,14 +766,14 @@ class Bot:
         until = max(now, m.until) + order.days * DAY_S
         self.store.record_payment(payment, now, order, until)
         m.until, m.paid = until, 1
-        log.info("Paiement de %s SOL : %s (%s) abonné jusqu'au %s", fmt_sol(payment.lamports), m.shown, m.user_id, fmt_date(until))
+        log.info("Payment of %s SOL: %s (%s) subscribed until %s", fmt_sol(payment.lamports), m.shown, m.user_id, fmt_date(until))
         buttons, note = await self.entry_buttons(m)
         await self.dm(
             m.user_id,
-            f"✅ Paiement reçu, merci ! Formule <b>{html.escape(order.label)}</b>.\n\n{self.status_text(m, now)}{note}",
+            f"✅ Payment received, thank you! Plan <b>{html.escape(order.label)}</b>.\n\n{self.status_text(m, now)}{note}",
             buttons,
         )
         await self.tell_owner(
-            f"💰 <b>{fmt_sol(payment.lamports)} SOL</b> de {html.escape(m.shown)} (<code>{m.user_id}</code>) : "
-            f"{html.escape(order.label)}, accès jusqu'au {fmt_date(until)}."
+            f"💰 <b>{fmt_sol(payment.lamports)} SOL</b> from {html.escape(m.shown)} (<code>{m.user_id}</code>): "
+            f"{html.escape(order.label)}, access until {fmt_date(until)}."
         )

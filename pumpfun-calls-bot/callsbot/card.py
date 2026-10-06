@@ -708,9 +708,9 @@ class CardMaker:
         try:
             return await asyncio.wait_for(asyncio.to_thread(self.film.shoot, scene, stop), VIDEO_TIMEOUT_S)
         except asyncio.TimeoutError:
-            log.warning("Vidéo du call sur %s : trop long, alerte envoyée avec l'image fixe", mint)
+            log.warning("Video for the call on %s: took too long, alert sent with the still image", mint)
         except Exception as e:
-            log.warning("Vidéo du call sur %s impossible (%s), alerte envoyée avec l'image fixe", mint, e)
+            log.warning("Video for the call on %s failed (%s), alert sent with the still image", mint, e)
         finally:
             stop.set()  # la fabrication tourne à part : elle s'arrête d'elle-même en voyant ce signal
         return None
@@ -726,10 +726,10 @@ class CardMaker:
         try:
             scene, card = await asyncio.wait_for(self._build(call, milestone, multiple, now, video), BUILD_TIMEOUT_S)
         except asyncio.TimeoutError:
-            log.warning("Image du call sur %s : trop long, alerte envoyée sans image", call.mint)
+            log.warning("Image for the call on %s: took too long, alert sent without an image", call.mint)
             return None
         except Exception:
-            log.exception("Image du call sur %s impossible, alerte envoyée sans image", call.mint)
+            log.exception("Image for the call on %s failed, alert sent without an image", call.mint)
             return None
         if video:
             card.video = await self._shoot(scene, call.mint)

@@ -131,5 +131,5 @@ class TokenLookup:
         if info is None:
             info = await self._dexscreener(mint)
         if info is None:
-            log.info("Aucune fiche trouvée pour %s", mint)
+            log.info("No token info found for %s", mint)
         return info

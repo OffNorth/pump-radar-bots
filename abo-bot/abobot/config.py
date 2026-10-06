@@ -77,16 +77,16 @@ def read_env_file(path: Path) -> dict[str, str]:
 def _number(table: dict, key: str, default: float, minimum: float, section: str) -> float:
     value = table.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ConfigError(f"[{section}] {key} doit être un nombre")
+        raise ConfigError(f"[{section}] {key} must be a number")
     if value < minimum:
-        raise ConfigError(f"[{section}] {key} doit valoir au moins {minimum:g}")
+        raise ConfigError(f"[{section}] {key} must be at least {minimum:g}")
     return float(value)
 
 
 def _flag(table: dict, key: str, default: bool, section: str) -> bool:
     value = table.get(key, default)
     if not isinstance(value, bool):
-        raise ConfigError(f"[{section}] {key} doit valoir true ou false")
+        raise ConfigError(f"[{section}] {key} must be true or false")
     return value
 
 
@@ -98,17 +98,17 @@ def _plans(raw: dict) -> list[Plan]:
         if not label:
             raise ConfigError(f"formule n°{i} : label manquant")
         if isinstance(days, bool) or not isinstance(days, (int, float)) or days <= 0:
-            raise ConfigError(f"formule n°{i} : days doit être un nombre de jours supérieur à 0")
+            raise ConfigError(f"plan #{i}: days must be a number of days greater than 0")
         try:
             # Passage par le texte : 0.1 SOL doit donner 100 000 000 lamports, pas 99 999 999
             lamports = int(Decimal(str(sol)) * LAMPORTS_PER_SOL)
         except (InvalidOperation, ValueError):
-            raise ConfigError(f"formule n°{i} : sol doit être un prix en SOL") from None
+            raise ConfigError(f"plan #{i}: sol must be a price in SOL") from None
         if isinstance(sol, bool) or lamports <= 0:
-            raise ConfigError(f"formule n°{i} : sol doit être un prix en SOL supérieur à 0")
+            raise ConfigError(f"plan #{i}: sol must be a price in SOL greater than 0")
         plans.append(Plan(label, float(days), lamports))
     if not plans:
-        raise ConfigError("aucune formule : ajoute un bloc [[plans]] dans config.toml")
+        raise ConfigError("no plan: add a [[plans]] block in config.toml")
     return plans
 
 
@@ -119,12 +119,12 @@ def _deposit(access: dict, plans: list[Plan]) -> int:
         # Passage par le texte, comme pour les formules : 0.05 SOL = 50 000 000 lamports exactement
         lamports = int(Decimal(str(value)) * LAMPORTS_PER_SOL)
     except (InvalidOperation, ValueError):
-        raise ConfigError("[access] trial_deposit_sol doit être un nombre de SOL") from None
+        raise ConfigError("[access] trial_deposit_sol must be an amount of SOL") from None
     if isinstance(value, bool) or lamports < 0:
-        raise ConfigError("[access] trial_deposit_sol doit être un nombre de SOL, 0 ou plus")
+        raise ConfigError("[access] trial_deposit_sol must be an amount of SOL, 0 or more")
     # Le dépôt est déduit du premier abonnement : il doit rester quelque chose à payer
     if lamports and lamports >= min(p.lamports for p in plans):
-        raise ConfigError("[access] trial_deposit_sol doit être inférieur au prix de la formule la moins chère")
+        raise ConfigError("[access] trial_deposit_sol must be lower than the price of the cheapest plan")
     return lamports
 
 
@@ -135,16 +135,16 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
 
     wallet = str(payment.get("wallet") or "").strip()
     if not wallet:
-        raise ConfigError("[payment] wallet est vide : mets-y l'adresse Solana qui reçoit les paiements")
+        raise ConfigError("[payment] wallet is empty: put the Solana address that receives payments")
     if not WALLET_RE.match(wallet):
-        raise ConfigError(f"[payment] wallet : « {wallet} » n'est pas une adresse Solana")
+        raise ConfigError(f"[payment] wallet: \"{wallet}\" is not a Solana address")
     rpc_url = str(payment.get("rpc_url") or DEFAULT_RPC).strip()
     if not rpc_url.startswith(("https://", "http://")):
-        raise ConfigError("[payment] rpc_url doit être une adresse https://")
+        raise ConfigError("[payment] rpc_url must be an https:// address")
 
     hours = reminders.get("hours", [48, 24])
     if not isinstance(hours, list) or any(isinstance(h, bool) or not isinstance(h, (int, float)) or h <= 0 for h in hours):
-        raise ConfigError("[reminders] hours doit être une liste d'heures, par exemple [48, 24]")
+        raise ConfigError("[reminders] hours must be a list of hours, for example [48, 24]")
 
     plans = _plans(raw)
     # Mémoire du bot des calls : par défaut le dossier voisin ; un chemin relatif part de ce dossier-ci
@@ -189,5 +189,5 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
             env[key] = sibling[key]
     cfg = parse_config(raw, env, root)
     if not cfg.telegram_token or not cfg.telegram_chat_id:
-        raise ConfigError("TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID sont à remplir dans .env")
+        raise ConfigError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be filled in .env")
     return cfg

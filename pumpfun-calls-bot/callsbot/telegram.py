@@ -42,12 +42,12 @@ def explain(status: int, description: str) -> str:
     """Traduit une erreur de Telegram en quelque chose qu'on peut corriger."""
     low = description.lower()
     if status in (401, 404):
-        return "token refusé : vérifie TELEGRAM_BOT_TOKEN dans .env"
+        return "token rejected: check TELEGRAM_BOT_TOKEN in .env"
     if "chat not found" in low:
-        return "channel introuvable : vérifie TELEGRAM_CHAT_ID dans .env (@nom_du_channel ou -100…)"
+        return "channel not found: check TELEGRAM_CHAT_ID in .env (@channel_name or -100…)"
     if status == 403 or "not enough rights" in low or "need administrator rights" in low:
-        return "le bot n'a pas le droit de publier : ajoute-le comme administrateur du channel"
-    return f"Telegram a refusé le message (HTTP {status} : {description})"
+        return "the bot is not allowed to post: add it as a channel administrator"
+    return f"Telegram rejected the message (HTTP {status}: {description})"
 
 
 class Telegram:
@@ -80,7 +80,7 @@ class Telegram:
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 raise SendError(f"Telegram injoignable ({type(e).__name__})") from None
             except ValueError:
-                raise SendError(f"réponse de Telegram illisible (HTTP {status})") from None
+                raise SendError(f"unreadable Telegram response (HTTP {status})") from None
 
             if status == 200 and isinstance(data, dict) and data.get("ok"):
                 return data.get("result")
@@ -91,11 +91,11 @@ class Telegram:
                     log.warning("Telegram demande d'attendre %.0f s", wait)
                     await asyncio.sleep(wait + 0.5)
                     continue
-                raise SendError(f"Telegram limite les envois (attendre {wait:.0f} s)")
+                raise SendError(f"Telegram is rate limiting (wait {wait:.0f} s)")
             if status >= 500:
                 raise SendError(f"Telegram en panne (HTTP {status})")
             raise SendError(explain(status, description), permanent=True)
-        raise SendError("Telegram limite les envois")
+        raise SendError("Telegram is rate limiting")
 
     async def send(self, text: str, reply_to: int | None = None) -> int | None:
         """
@@ -212,7 +212,7 @@ class Console:
     async def send_video(self, video: bytes, caption: str, reply_to: int | None = None, **_) -> None:
         """La vidéo est rangée dans data/cards, comme l'image."""
         path = save_card(video, time.strftime("%Y%m%d-%H%M%S"), ".mp4")
-        await self.send(f"{caption}\n\n[vidéo : {path}]", reply_to)
+        await self.send(f"{caption}\n\n[video: {path}]", reply_to)
         return None
 
 

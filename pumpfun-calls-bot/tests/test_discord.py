@@ -60,7 +60,7 @@ class FormatTest(unittest.TestCase):
         text = format_discord_call(call("a", 10), TokenInfo(name="Token", symbol="TKN"), LINKS)
         self.assertIn("**$TKN** (Token)", text)
         self.assertIn("`MintA111pump`", text)
-        self.assertIn("Market cap : **$50.0k**", text)
+        self.assertIn("Market cap: **$50.0k**", text)
         # Liens entre chevrons : pas d'aperçu sous le message
         self.assertIn("[Terminal](<https://trade.padre.gg/trade/solana/MintA111pump>)", text)
         self.assertIn("[GMGN](<https://gmgn.ai/sol/token/MintA111pump>)", text)

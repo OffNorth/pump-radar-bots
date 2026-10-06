@@ -174,7 +174,7 @@ class SelectionTest(BotCase):
     async def test_first_selection_sends_one_summary(self):
         await self.select()
         self.assertEqual(len(self.sender.sent), 1)
-        self.assertIn("Bons callers : 1 retenus sur 2", self.sender.sent[0])
+        self.assertIn("Good callers: 1 selected out of 2", self.sender.sent[0])
         self.assertIn("bonCaller", self.sender.sent[0])
         self.assertNotIn("mauvaisCaller", self.sender.sent[0])
 
@@ -185,8 +185,8 @@ class SelectionTest(BotCase):
         await self.select()
         self.assertEqual(self.store.good_callers(), [])
         self.assertEqual(len(self.sender.sent), 1)
-        self.assertIn("retiré des bons callers", self.sender.sent[0])
-        self.assertIn("x2 sur 30 %", self.sender.sent[0])
+        self.assertIn("removed from the good callers", self.sender.sent[0])
+        self.assertIn("x2 on 30%", self.sender.sent[0])
 
     async def test_caller_added_when_calls_start_doubling(self):
         await self.select()
@@ -194,7 +194,7 @@ class SelectionTest(BotCase):
         self.pump.stats[BAD.wallet] = CallerStats(calls=25, x2_pct=60.0, median_multiple=2.2, average_multiple=3.0)
         await self.select()
         self.assertEqual(len(self.store.good_callers()), 2)
-        self.assertIn("ajouté aux bons callers", self.sender.sent[0])
+        self.assertIn("added to the good callers", self.sender.sent[0])
 
     async def test_caller_removed_when_leaving_ranking(self):
         await self.select()
@@ -202,7 +202,7 @@ class SelectionTest(BotCase):
         self.pump.ranking = [BAD]
         await self.select()
         self.assertEqual(self.store.good_callers(), [])
-        self.assertIn("sorti du classement", self.sender.sent[0])
+        self.assertIn("dropped out of the pump.fun ranking", self.sender.sent[0])
 
     async def test_too_few_calls_not_selected(self):
         self.pump.stats[GOOD.wallet] = CallerStats(calls=3, x2_pct=100.0, median_multiple=4.0, average_multiple=4.0)
@@ -239,19 +239,19 @@ class SelectionTest(BotCase):
         self.pump.month[GOOD.wallet] = CallerStats(calls=100, x2_pct=30.0, median_multiple=1.4, average_multiple=1.8)
         await self.select()
         self.assertEqual(self.store.good_callers(), [])
-        self.assertIn("30 jours", self.store.caller("u-good").reason)
+        self.assertIn("30 days", self.store.caller("u-good").reason)
 
     async def test_month_with_too_few_calls_not_selected(self):
         self.pump.month[GOOD.wallet] = CallerStats(calls=6, x2_pct=100.0, median_multiple=4.0, average_multiple=4.0)
         await self.select()
         self.assertEqual(self.store.good_callers(), [])
-        self.assertIn("calls sur 30 jours", self.store.caller("u-good").reason)
+        self.assertIn("calls over 30 days", self.store.caller("u-good").reason)
 
     async def test_good_week_and_good_month_selected(self):
         self.pump.month[GOOD.wallet] = CallerStats(calls=100, x2_pct=78.0, median_multiple=3.0, average_multiple=5.0)
         await self.select()
         self.assertEqual([row.name for row in self.store.good_callers()], ["bonCaller"])
-        self.assertIn("78 % sur 30 jours", self.store.caller("u-good").reason)
+        self.assertIn("78% over 30 days", self.store.caller("u-good").reason)
 
     async def test_month_check_can_be_turned_off(self):
         self.cfg.selection.check_month = False
@@ -277,8 +277,8 @@ class SelectionTest(BotCase):
         await self.select()
         self.assertEqual([r.name for r in self.store.good_callers()], ["mauvaisCaller"])
         texts = " ".join(self.sender.sent)
-        self.assertIn("retiré des bons callers", texts)
-        self.assertIn("ajouté aux bons callers", texts)
+        self.assertIn("removed from the good callers", texts)
+        self.assertIn("added to the good callers", texts)
 
     async def test_selection_due_again_after_refresh_delay(self):
         self.assertTrue(self.bot.selection_due())
@@ -299,7 +299,7 @@ class SelectionTest(BotCase):
         self.assertEqual(self.sender.sent, [])  # rien dans le channel
         self.assertEqual(len(self.sender.to_admins), 1)
         self.assertIn("bonCaller", self.sender.to_admins[0])
-        # Un caller qui sort de la liste : annoncé aux administrateurs, toujours pas au channel
+        # Un caller qui sort de la liste : annoncé aux administrators, toujours pas au channel
         self.pump.stats[GOOD.wallet] = CallerStats(calls=20, x2_pct=10.0, median_multiple=1.1, average_multiple=1.2)
         self.now += 7 * 3600
         await self.select()
@@ -312,7 +312,7 @@ class SelectionTest(BotCase):
         self.sender.admins_reached = 0
         with self.assertLogs("bot", level="WARNING") as logs:
             await self.select()
-        self.assertIn("aucun administrateur", " ".join(logs.output))
+        self.assertIn("no channel administrator", " ".join(logs.output))
         self.assertEqual(len(self.store.good_callers()), 1)
 
 
@@ -330,9 +330,9 @@ class FeedTest(BotCase):
         self.assertEqual(await self.bot.poll_feed(), 1)
         self.assertEqual(await self.bot.poll_feed(), 0)
         self.assertEqual(len(self.sender.sent), 1)
-        self.assertIn("Nouveau call de", self.sender.sent[0])
+        self.assertIn("New call from", self.sender.sent[0])
         self.assertIn("bonCaller", self.sender.sent[0])
-        self.assertIn("x2 sur 80 % de ses 20 calls", self.sender.sent[0])
+        self.assertIn("x2 on 80% of its 20 calls", self.sender.sent[0])
         self.assertEqual(self.store.count(SENT), 1)
 
     async def test_other_callers_ignored(self):
@@ -413,7 +413,7 @@ class ClockTest(BotCase):
         self.pump.clock_offset = 12.0
         self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
         await self.bot.poll_feed()
-        self.assertIn("Call posté il y a 22 s", self.sender.sent[0])
+        self.assertIn("Call posted 22 s ago", self.sender.sent[0])
         self.assertEqual(self.store.get("clock_offset"), "12.0")
 
     def test_clock_offset_read_from_the_date_header(self):
@@ -519,8 +519,8 @@ class SpeedTest(BotCase):
         await self.bot.poll_feed()
         self.assertLess(asyncio.get_running_loop().time() - started, 1.0)
         self.assertEqual(len(self.sender.sent), 1)
-        self.assertIn("Nouveau call de", self.sender.sent[0])
-        self.assertNotIn("Détenteurs", self.sender.sent[0])  # parti sans la fiche du token
+        self.assertIn("New call from", self.sender.sent[0])
+        self.assertNotIn("Holders", self.sender.sent[0])  # parti sans la fiche du token
 
     async def test_token_cards_of_one_poll_are_fetched_together(self):
         """Trois calls dans le même relevé : les fiches sont demandées ensemble, l'envoi garde l'ordre des calls."""
@@ -562,7 +562,7 @@ class MilestoneTest(BotCase):
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual(await self.bot.check_milestones(), 0)
         self.assertEqual(len(self.sender.sent), 1)
-        self.assertIn("×2 atteint", self.sender.sent[0])
+        self.assertIn("×2 reached", self.sender.sent[0])
         self.assertIn("bonCaller", self.sender.sent[0])
         self.assertEqual(self.sender.replies, [self.call_message_id])
 
@@ -587,7 +587,7 @@ class MilestoneTest(BotCase):
         # Un seul x2 mesuré : pas encore de quoi afficher un temps
         self.pump.pages = [[call("suivant", 5, mint="MintB111pump")]]
         await self.bot.poll_feed()
-        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertIn("New call", self.sender.sent[-1])
         self.assertNotIn("⏱", self.sender.sent[-1])
         # Trois x2 mesurés : le call suivant donne la médiane (5 min)
         for i, delay in enumerate((120, 2000)):
@@ -598,11 +598,11 @@ class MilestoneTest(BotCase):
             )
         self.pump.pages = [[call("encore", 4, mint="MintC111pump")]]
         await self.bot.poll_feed()
-        self.assertIn("⏱ Ses x2 arrivent en général en 5 min (sur 3 calls montés à x2)", self.sender.sent[-1])
+        self.assertIn("⏱ Their x2s usually come within 5 min (across 3 calls that hit x2)", self.sender.sent[-1])
         self.cfg.x2_time = False
         self.pump.pages = [[call("dernier", 3, mint="MintD111pump")]]
         await self.bot.poll_feed()
-        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertIn("New call", self.sender.sent[-1])
         self.assertNotIn("⏱", self.sender.sent[-1])
 
     async def test_dip_before_x2_is_measured_and_shown_on_next_calls(self):
@@ -624,7 +624,7 @@ class MilestoneTest(BotCase):
         # Un seul call mesuré : pas encore de quoi afficher une baisse habituelle
         self.pump.pages = [[call("suivant", 5, mint="MintB111pump")]]
         await self.bot.poll_feed()
-        self.assertIn("Nouveau call", self.sender.sent[-1])
+        self.assertIn("New call", self.sender.sent[-1])
         self.assertNotIn("📉", self.sender.sent[-1])
         # Trois calls mesurés (40 %, 10 %, 0 %) : le call suivant donne la médiane, sous le temps pour faire x2
         for i, low in enumerate((0.9, 1.0)):
@@ -636,8 +636,8 @@ class MilestoneTest(BotCase):
         self.pump.pages = [[call("encore", 4, mint="MintC111pump")]]
         await self.bot.poll_feed()
         self.assertIn(
-            "(sur 3 calls montés à x2)" + chr(10)
-            + "📉 Avant leur x2, ses calls baissent en général de 10 % sous le prix du call (sur 3 calls montés à x2)",
+            "(across 3 calls that hit x2)" + chr(10)
+            + "📉 Before their x2, their calls usually dip 10% below the call price (across 3 calls that hit x2)",
             self.sender.sent[-1],
         )
         self.cfg.x2_dip = False
@@ -651,7 +651,7 @@ class MilestoneTest(BotCase):
         for price, label in ((0.0025, "×2"), (0.0055, "×5"), (0.011, "×10"), (0.025, "×20")):
             self.prices.values = {"MintA111pump": price}
             self.assertEqual(await self.bot.check_milestones(), 1, label)
-            self.assertIn(f"{label} atteint", self.sender.sent[-1])
+            self.assertIn(f"{label} reached", self.sender.sent[-1])
         self.prices.values = {"MintA111pump": 0.09}
         self.assertEqual(await self.bot.check_milestones(), 0)  # plus de palier au-dessus de x20
 
@@ -659,7 +659,7 @@ class MilestoneTest(BotCase):
         await self.relayed()
         self.prices.values = {"MintA111pump": 0.0063}
         self.assertEqual(await self.bot.check_milestones(), 1)
-        self.assertIn("×5 atteint", self.sender.sent[0])
+        self.assertIn("×5 reached", self.sender.sent[0])
         self.prices.values = {"MintA111pump": 0.0024}  # retombe : x2 n'est pas annoncé après coup
         self.assertEqual(await self.bot.check_milestones(), 0)
 
@@ -681,7 +681,7 @@ class MilestoneTest(BotCase):
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual(self.bot.cards.built, [("MintA111pump", 5.0)])
         self.assertEqual(len(self.sender.photos), 1)
-        self.assertIn("×5 atteint", self.sender.sent[-1])  # le texte de l'alerte sert de légende
+        self.assertIn("×5 reached", self.sender.sent[-1])  # le texte de l'alerte sert de légende
         self.assertEqual(self.sender.replies[-1], self.call_message_id)
         # La vidéo est un choix ([alerts] video) : sans lui, elle n'est ni demandée ni envoyée
         self.assertEqual((self.bot.cards.asked_video, self.sender.videos), ([False], []))
@@ -697,7 +697,7 @@ class MilestoneTest(BotCase):
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual(self.bot.cards.asked_video, [True])
         self.assertEqual((self.sender.videos, self.sender.photos), ([(b"MP4", b"JPG")], []))  # avec sa vignette
-        self.assertIn("×5 atteint", self.sender.sent[-1])
+        self.assertIn("×5 reached", self.sender.sent[-1])
         self.assertEqual((len(self.sender.sent), self.sender.replies[-1]), (2, self.call_message_id))  # un seul message
 
     async def test_alert_goes_with_the_image_when_video_fails(self):
@@ -728,7 +728,7 @@ class MilestoneTest(BotCase):
         self.prices.values = {"MintA111pump": 0.0055}
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual((self.sender.videos, self.sender.photos), ([], []))
-        self.assertIn("×5 atteint", self.sender.sent[-1])
+        self.assertIn("×5 reached", self.sender.sent[-1])
 
     async def test_no_image_when_disabled(self):
         self.cfg.alerts.image_from = 0
@@ -744,7 +744,7 @@ class MilestoneTest(BotCase):
         self.prices.values = {"MintA111pump": 0.0055}
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual(self.sender.photos, [])
-        self.assertIn("×5 atteint", self.sender.sent[-1])
+        self.assertIn("×5 reached", self.sender.sent[-1])
 
     async def test_alert_goes_as_text_when_photo_is_refused(self):
         self.bot.cards = FakeCards()
@@ -753,7 +753,7 @@ class MilestoneTest(BotCase):
         self.prices.values = {"MintA111pump": 0.011}
         self.assertEqual(await self.bot.check_milestones(), 1)
         self.assertEqual(self.sender.photos, [])
-        self.assertIn("×10 atteint", self.sender.sent[-1])
+        self.assertIn("×10 reached", self.sender.sent[-1])
         self.assertEqual(await self.bot.check_milestones(), 0)  # annoncé une seule fois
 
     async def test_unknown_price_is_ignored(self):

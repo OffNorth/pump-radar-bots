@@ -146,7 +146,7 @@ run.py                  point d'entrée. Options : --check (vérifie bot, groupe
 abobot/bot.py           toute la logique : accès, essai, commandes de paiement, crédit, commandes d'administration
 abobot/store.py         mémoire SQLite (data/abonnes.db) : members, orders, payments, meta
 abobot/solana.py        lecture des paiements reçus par le wallet via le RPC (aucune clé privée)
-abobot/callsinfo.py      lecture SEULE de la mémoire du bot des calls (callers.db) pour /callers, /stats, /etat : n'écrit jamais dedans
+abobot/callsinfo.py      lecture SEULE de la mémoire du bot des calls (callers.db) pour /callers, /stats, /status : n'écrit jamais dedans
 abobot/telegram.py, config.py, log.py
 tests/                  unittest avec faux Telegram et faux RPC
 ```
@@ -155,13 +155,14 @@ tests/                  unittest avec faux Telegram et faux RPC
 - **Un membre** a une date de fin d'accès (`until`). À l'échéance, le bot le sort du channel **sans le bannir** (il peut revenir en payant).
 - **Paiement par montant unique** : chaque commande reçoit le prix **plus un multiple de 0,0001 SOL** (`AMOUNT_STEP`), jamais déjà donné
   récemment. C'est ce montant exact qui dit de quel membre vient le paiement. Un paiement d'un autre montant n'est attribué à personne :
-  le propriétaire est prévenu avec l'adresse de l'expéditeur et crédite à la main (`/offrir @pseudo 30`).
+  le propriétaire est prévenu avec l'adresse de l'expéditeur et crédite à la main (`/gift @username 30`).
 - **Lecture des paiements** : on lit les transactions du wallet depuis un curseur (`cursor` dans `meta`) ; au tout premier lancement le curseur est
   posé sur la dernière transaction, donc l'historique du wallet ne règle aucune commande. « L'expéditeur » d'un paiement = le premier compte de la
   transaction (celui qui paie les frais).
-- **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé : `/abonnes`, `/offrir`, `/retirer`, et
-  `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/etat` (le bot des calls tourne-t-il ?), `/aide`. **C'est `abo-bot` qui répond**,
-  car c'est le seul à lire les messages privés (les deux bots partagent le même bot Telegram). Pour `/callers`, `/stats` et `/etat`, il lit
+- **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé : `/members`, `/gift`, `/remove`, et
+  `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/status` (le bot des calls tourne-t-il ?), `/help`
+  (les anciens noms français `/abonnes`, `/offrir`, `/retirer`, `/etat`, `/aide` marchent toujours : `COMMAND_ALIASES` dans `abobot/bot.py`). **C'est `abo-bot` qui répond**,
+  car c'est le seul à lire les messages privés (les deux bots partagent le même bot Telegram). Pour `/callers`, `/stats` et `/status`, il lit
   `pumpfun-calls-bot/data/callers.db` **en lecture seule** (`[calls_bot] db_path`) et son `config.toml` (seuil `min_x2_pct`, `refresh_hours`) : un caller n'est compté
   comme suivi que s'il est retenu **et** au-dessus du seuil actuel, comme le fait `Bot.reload_good` du bot des calls (la base garde « retenu » jusqu'à la prochaine sélection). Ne jamais écrire dans cette base depuis `abo-bot`. Si la structure
   des tables `callers`, `calls`, `meta` change dans `pumpfun-calls-bot/callsbot/store.py`, adapte `abobot/callsinfo.py` (le test `test_commandes.py` le signale).
@@ -208,7 +209,8 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **Un test par changement de logique**, dans `tests/` (faux Telegram / faux pump.fun / faux RPC, jamais de vrai réseau dans les tests).
   Lancer **les deux** suites avant de committer :
   `cd pumpfun-calls-bot` puis `py -m unittest discover -s tests -t .` ; idem dans `abo-bot`. (Dans un `venv` : `venv\Scripts\python.exe -m unittest discover -s tests -t .`)
-- Textes de l'interface et du channel en **français**. Les images de calls sont en anglais (style des visuels de calls).
+- Textes visibles par les abonnés et par toi (messages du channel et des messages privés, réponses des commandes, journaux, messages d'erreur, console, popup de l'extension) en **anglais** depuis le 6 octobre 2026.
+  Les commentaires du code, `config.toml` et les documents du dépôt restent en **français**. Les images de calls sont aussi en anglais.
 - Les `.bat` ne sont que des raccourcis : la logique est dans `run.py`.
 
 ## 8. Manières de répondre à l'utilisateur
@@ -244,5 +246,6 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
   toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises ;
   la baisse avant le x2 est une médiane (pas la moyenne), comptée depuis le prix du call, et les calls relayés avant sa mise en place n'y entrent pas.
+- **2026-10-06** : tous les textes visibles des deux bots passent en anglais (branche `zig/textes-anglais`) ; commentaires, `config.toml` et docs restent en français. Les commandes d'administration ont des noms anglais, les anciens noms français restent acceptés.
 - **Idées non faites** : essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

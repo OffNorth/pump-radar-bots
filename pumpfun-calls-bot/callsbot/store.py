@@ -22,7 +22,7 @@ TOO_OLD = "trop_vieux"  # découvert trop tard (bot arrêté entre-temps)
 ADDED = "ajoute"
 REMOVED = "retire"
 
-LEFT_RANKING = "sorti du classement pump.fun"
+LEFT_RANKING = "dropped out of the pump.fun ranking"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS calls (

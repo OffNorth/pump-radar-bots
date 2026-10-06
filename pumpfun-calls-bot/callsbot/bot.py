@@ -114,11 +114,11 @@ class Bot:
             if mode == "admins":
                 # La vie de la liste regarde ceux qui gèrent le channel, pas les abonnés
                 if not await self.sender.send_admins(text):
-                    self._warn("Annonce non remise : aucun administrateur du channel n'a ouvert le bot en privé (/start)")
+                    self._warn("Announcement not delivered: no channel administrator has opened the bot in private (/start)")
             else:
                 await self.sender.send(text)
         except SendError as e:
-            self._warn(f"Annonce non envoyée : {e}")
+            self._warn(f"Announcement not sent: {e}")
 
     # --- sélection des bons callers ----------------------------------------------------
 
@@ -132,15 +132,15 @@ class Bot:
         """Relit le classement : ceux qui en sont sortis quittent la liste, les autres seront rejugés."""
         callers = await self.pump.top_callers(self.cfg.selection.top)
         if not callers:
-            raise ApiError("classement des callers vide")
+            raise ApiError("caller ranking is empty")
         dropped = self.store.drop_missing({c.user_id for c in callers}, self.clock())
         self.reload_good()
         for row in dropped:
-            log.info("%s retiré des bons callers : %s", row.name, LEFT_RANKING)
+            log.info("%s removed from the good callers: %s", row.name, LEFT_RANKING)
             await self.announce(format_change(row.name, row.wallet, REMOVED, LEFT_RANKING))
         self.queue.extend(callers)
         self.examined = len(callers)
-        log.info("Sélection : %d callers du classement à juger", len(callers))
+        log.info("Selection: %d ranked callers to judge", len(callers))
 
     async def evaluate_next(self):
         """Juge un caller du classement sur ses statistiques pump.fun."""
@@ -156,13 +156,13 @@ class Bot:
         previous = self.store.caller(caller.user_id)
         if stats is None and previous is not None:
             # Statistiques momentanément absentes : on ne retire personne sur une panne
-            log.info("%s : statistiques indisponibles, verdict précédent conservé", caller.name)
+            log.info("%s: statistics unavailable, keeping the previous verdict", caller.name)
         else:
             verdict = judge(stats, rule, month)
             change = self.store.save_verdict(caller, stats, verdict, self.clock())
             if change:
                 self.reload_good()
-                log.info("%s %s aux bons callers : %s", caller.name, "ajouté" if change == ADDED else "retiré", verdict.reason)
+                log.info("%s %s the good callers: %s", caller.name, "added to" if change == ADDED else "removed from", verdict.reason)
                 if self.store.get("selection_announced"):
                     await self.announce(format_change(caller.name, caller.wallet, change, verdict.reason))
         if not self.queue:
@@ -171,7 +171,7 @@ class Bot:
     async def finish_selection(self):
         self.store.set("selection_ts", self.clock())
         good = self.store.good_callers()
-        log.info("Sélection terminée : %d bons callers sur %d examinés", len(good), self.examined)
+        log.info("Selection finished: %d good callers out of %d examined", len(good), self.examined)
         if not self.store.get("selection_announced"):
             # La première fois, un seul message résume la liste au lieu d'une annonce par caller
             await self.announce(format_selection(good, self.examined, self.cfg.selection))
@@ -184,7 +184,7 @@ class Bot:
         try:
             return await asyncio.wait_for(self.tokens.lookup(mint), self.cfg.lookup_timeout_s)
         except asyncio.TimeoutError:
-            log.info("Fiche de %s trop lente (plus de %.1f s) : le call part sans elle", mint, self.cfg.lookup_timeout_s)
+            log.info("Token info for %s too slow (over %.1f s): sending the call without it", mint, self.cfg.lookup_timeout_s)
             return None
 
     async def publish(self, callout: Callout, caller: str, record: str, token=None, looked_up: bool = False):
@@ -211,9 +211,9 @@ class Bot:
         try:
             await self.mirror.offer(callout, caller, token)
         except DiscordError as e:
-            self._warn(f"Call sur {callout.mint} non recopié sur Discord : {e}")
+            self._warn(f"Call on {callout.mint} not copied to Discord: {e}")
         except Exception:
-            log.exception("Erreur inattendue pendant la copie vers Discord")
+            log.exception("Unexpected error while copying to Discord")
 
     async def poll_feed(self) -> int:
         """Relève les nouveaux calls du site et relaie ceux des callers suivis. Renvoie le nombre relayé."""
@@ -233,7 +233,7 @@ class Bot:
         else:
             oldest = min(c.created_ts for c in collected)
             log.warning(
-                "Trop de calls depuis le dernier relevé : ceux publiés entre %s et %s n'ont pas été lus",
+                "Too many calls since the last poll: those published between %s and %s were not read",
                 time.strftime("%H:%M:%S", time.localtime(head)), time.strftime("%H:%M:%S", time.localtime(oldest)),
             )
         self.polls += 1
@@ -243,7 +243,7 @@ class Bot:
             # Lu par le Memebot, qui date les calls avec la même horloge que ce bot
             self.store.set("clock_offset", f"{getattr(self.pump, 'clock_offset', 0.0):.1f}")
         if first_run:
-            log.info("Flux des calls : suivi démarré, les calls déjà publiés sont ignorés")
+            log.info("Call feed: tracking started, calls already published are ignored")
             return 0
 
         followed = [c for c in collected if self.author(c)]
@@ -264,17 +264,17 @@ class Bot:
             age = self.now() - callout.created_ts
             if age > self.cfg.max_age_min * 60:
                 self.store.record(callout, caller, TOO_OLD, self.clock())
-                log.info("%s : call sur %s trop ancien (%.0f min), non envoyé", caller, callout.mint, age / 60)
+                log.info("%s: call on %s too old (%.0f min), not sent", caller, callout.mint, age / 60)
                 continue
             try:
                 await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
             except SendError as e:
-                self._warn(f"Call de {caller} sur {callout.mint} non envoyé : {e}")
+                self._warn(f"Call by {caller} on {callout.mint} not sent: {e}")
                 self.pending = todo[i:]  # retentés au prochain relevé, dans le même ordre
                 break
             sent += 1
             self.sent += 1
-            log.info("%s : call sur %s envoyé %.0f s après sa publication", caller, callout.mint, age)
+            log.info("%s: call on %s sent %.0f s after it was published", caller, callout.mint, age)
             await self.copy_to_discord(callout, caller, tokens.get(callout.id))
         return sent
 
@@ -298,13 +298,13 @@ class Bot:
                     )
                     return
                 except SendError as e:
-                    self._warn(f"Vidéo de l'alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+                    self._warn(f"Video for the ×{reached:g} alert on {call.mint} not sent: {e}")
             if card:
                 try:
                     await self.sender.send_photo(card.image, text, reply_to=call.message_id)
                     return
                 except SendError as e:
-                    self._warn(f"Image de l'alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+                    self._warn(f"Image for the ×{reached:g} alert on {call.mint} not sent: {e}")
         await self.sender.send(text, reply_to=call.message_id)
 
     async def check_milestones(self) -> int:
@@ -329,13 +329,13 @@ class Bot:
             try:
                 await self.send_alert(call, reached, multiple, now)
             except SendError as e:
-                self._warn(f"Alerte ×{reached:g} sur {call.mint} non envoyée : {e}")
+                self._warn(f"×{reached:g} alert on {call.mint} not sent: {e}")
                 self.store.save_progress(call.callout_id, multiple, now)
                 continue
             self.store.save_progress(call.callout_id, multiple, now, milestone=reached)
             alerts += 1
             self.alerts += 1
-            log.info("%s : ×%g atteint sur %s (×%.2f)", call.caller, reached, call.mint, multiple)
+            log.info("%s: ×%g reached on %s (×%.2f)", call.caller, reached, call.mint, multiple)
         return alerts
 
     # --- boucles -----------------------------------------------------------------------
@@ -361,7 +361,7 @@ class Bot:
         if gap is not None and gap < SAFE_INTERVAL_S:
             self.pump.min_gap_s = SAFE_INTERVAL_S
             log.warning(
-                "Cadence ramenée de %.1f s à %.0f s jusqu'au prochain démarrage (pump.fun a bloqué la cadence rapide)",
+                "Polling interval raised from %.1f s to %.0f s until the next restart (pump.fun blocked the fast rate)",
                 gap, SAFE_INTERVAL_S,
             )
 
@@ -373,16 +373,16 @@ class Bot:
             try:
                 await self.step()
                 if failures:
-                    log.info("pump.fun répond de nouveau")
+                    log.info("pump.fun is responding again")
                 failures = 0
             except RateLimited as e:
                 pause = min(max(e.retry_after, self.cfg.interval_s), MAX_PAUSE_S)
-                log.warning("pump.fun limite les requêtes : pause de %.0f s", pause)
+                log.warning("pump.fun is rate limiting: pausing for %.0f s", pause)
                 self.slow_down()
             except ApiError as e:
                 failures += 1
                 pause = min(self.cfg.interval_s * 2 ** min(failures, 5), 300.0)
-                self._warn(f"Relevé impossible : {e}")
+                self._warn(f"Poll failed: {e}")
             except Exception:
                 # Une erreur imprévue ne doit pas arrêter le bot
                 failures += 1
@@ -394,7 +394,7 @@ class Bot:
             if self.clock() - last_heartbeat >= HEARTBEAT_EVERY_S:
                 last_heartbeat = self.clock()
                 log.info(
-                    "Toujours en marche : %d bons callers, %d relevés, %d calls relayés, %d alertes depuis le lancement",
+                    "Still running: %d good callers, %d polls, %d calls relayed, %d alerts since launch",
                     len(self.good), self.polls, self.sent, self.alerts,
                 )
 
@@ -403,11 +403,11 @@ class Bot:
             try:
                 await self.check_milestones()
             except Exception:
-                log.exception("Erreur inattendue pendant le suivi des prix")
+                log.exception("Unexpected error while tracking prices")
             await asyncio.sleep(self.cfg.alerts.check_s)
 
     async def run(self):
         followed = [f"{len(self.good)} bons callers"] if self.cfg.selection.enabled else []
         followed += [account.name for account in self.cfg.accounts]
-        log.info("Suivi de %s ; un relevé toutes les %.0f s", ", ".join(followed), self.cfg.interval_s)
+        log.info("Following %s; one poll every %.0f s", ", ".join(followed), self.cfg.interval_s)
         await asyncio.gather(self.pump_loop(), self.milestone_loop())
