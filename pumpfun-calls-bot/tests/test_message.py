@@ -212,7 +212,7 @@ class FormatTest(unittest.TestCase):
             "Les x2 arrivent en général en 9 min (tous callers, 4 calls montés à x2)",
         )
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent <vite>")
-        self.assertIn("📈 x2 sur 82 %" + chr(10) + "⏱ Ses x2 arrivent &lt;vite&gt;" + chr(10), text)
+        self.assertIn("📈 x2 sur 82 %" + chr(10) * 2 + "⏱ Ses x2 arrivent &lt;vite&gt;" + chr(10), text)
         self.assertNotIn("⏱", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW))
 
     def test_x2_dip_line(self):
@@ -240,7 +240,14 @@ class FormatTest(unittest.TestCase):
         text = format_call(
             "cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2 arrivent vite", "Avant <leur> x2",
         )
-        self.assertIn("⏱ Ses x2 arrivent vite" + chr(10) + "📉 Avant &lt;leur&gt; x2" + chr(10), text)
+        self.assertIn("⏱ Ses x2 arrivent vite" + chr(10) * 2 + "📉 Avant &lt;leur&gt; x2" + chr(10), text)
+        # Le caller ET tous les callers : deux lignes 📉 collées, sous une seule ligne vide
+        both = x2_dip_text([5, 12, 80], [40, 10, 6, 30])
+        self.assertEqual(both.split(chr(10))[0], "Avant leur x2, ses calls baissent en général de 12 % sous le prix du call (sur 3 calls montés à x2)")
+        self.assertEqual(both.split(chr(10))[1], "Avant leur x2, les calls baissent en général de 20 % sous le prix du call (tous callers, 4 calls montés à x2)")
+        text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "", both)
+        self.assertIn(chr(10) * 2 + "📉 Avant leur x2, ses calls" , text)
+        self.assertIn("(sur 3 calls montés à x2)" + chr(10) + "📉 Avant leur x2, les calls", text)
         self.assertNotIn("📉", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 sur 82 %", "Ses x2"))
 
     def test_call_without_token_info_uses_feed_names(self):

@@ -86,27 +86,8 @@ def x2_time_text(own: list[float], everyone: list[float]) -> str:
 X2_DIP_NOISE_PCT = 1.0
 
 
-def x2_dip_text(own: list[float], everyone: list[float]) -> str:
-    """
-    La ligne « baisse avant le x2 » d'un call. own : baisse subie avant leur x2 par les calls de ce caller,
-    en % sous le prix du call (Store.x2_dips) ; everyone : par ceux de tous les callers (utilisé tant que
-    ce caller en a trop peu). "" si trop peu de recul.
-
-    C'est la médiane (la moitié des calls baissent moins, l'autre moitié plus), pas la moyenne que zig avait
-    demandée. Mesuré le 5 octobre 2026 sur 73 de ses calls montés à x2 (bougies d'une minute de GeckoTerminal) :
-    44 ne repassent pas sous le prix du call, et 7 chutent de 65 à 82 % puis font x2, le plus souvent des
-    heures plus tard. La moyenne (13 %) mélange les deux et donne une baisse qu'aucun call ne fait vraiment. Quand
-    plus de la moitié ne sont pas repassés sous le prix du call, la ligne le dit et donne leur nombre.
-
-    Seuls les calls montés à x2 comptent : ce n'est ni une promesse de x2, ni la preuve qu'un call qui baisse
-    autant remontera (ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre).
-    """
-    if len(own) >= X2_TIME_MIN_CALLS:
-        dips, whose, scope = own, "ses", ""
-    elif len(everyone) >= X2_TIME_MIN_CALLS:
-        dips, whose, scope = everyone, "les", "tous callers, "
-    else:
-        return ""
+def _dip_line(dips: list[float], whose: str, scope: str) -> str:
+    """Une ligne « baisse avant le x2 » pour un groupe de calls (ceux d'un caller, ou ceux de tous les callers)."""
     median = statistics.median(dips)
     if median >= X2_DIP_NOISE_PCT:
         return (
@@ -118,6 +99,31 @@ def x2_dip_text(own: list[float], everyone: list[float]) -> str:
         f"Avant leur x2, {whose} calls ne repassent en général pas sous le prix du call"
         f" ({scope}{held} sur {len(dips)} calls montés à x2)"
     )
+
+
+def x2_dip_text(own: list[float], everyone: list[float]) -> str:
+    """
+    Les lignes « baisse avant le x2 » d'un call, séparées par un retour à la ligne : d'abord celle de ce caller,
+    puis celle de tous les callers (médiane de l'ensemble). own : baisse subie avant leur x2 par les calls de ce
+    caller, en % sous le prix du call (Store.x2_dips) ; everyone : par ceux de tous les callers.
+    Une ligne n'apparaît que s'il y a assez de recul pour elle (X2_TIME_MIN_CALLS calls montés à x2) ;
+    "" si aucune des deux n'en a.
+
+    C'est la médiane (la moitié des calls baissent moins, l'autre moitié plus), pas la moyenne que zig avait
+    demandée. Mesuré le 5 octobre 2026 sur 73 de ses calls montés à x2 (bougies d'une minute de GeckoTerminal) :
+    44 ne repassent pas sous le prix du call, et 7 chutent de 65 à 82 % puis font x2, le plus souvent des
+    heures plus tard. La moyenne (13 %) mélange les deux et donne une baisse qu'aucun call ne fait vraiment. Quand
+    plus de la moitié ne sont pas repassés sous le prix du call, la ligne le dit et donne leur nombre.
+
+    Seuls les calls montés à x2 comptent : ce n'est ni une promesse de x2, ni la preuve qu'un call qui baisse
+    autant remontera (ceux qui n'ont jamais fait x2, souvent tombés bien plus bas, ne sont pas dans ce chiffre).
+    """
+    lines = []
+    if len(own) >= X2_TIME_MIN_CALLS:
+        lines.append(_dip_line(own, "ses", ""))
+    if len(everyone) >= X2_TIME_MIN_CALLS:
+        lines.append(_dip_line(everyone, "les", "tous callers, "))
+    return "\n".join(lines)
 
 
 def clean_thesis(text: str) -> str:
@@ -278,12 +284,14 @@ def format_call(
     """
     profile = f"https://pump.fun/profile/{callout.wallet}"
     lines = [f'🔔 <b>Nouveau call de <a href="{esc(profile)}">{esc(caller)}</a></b>']
+    # Une ligne vide entre chaque section du haut (réussite, temps pour x2, baisse avant x2) : plus lisible
     if record:
-        lines.append(f"📈 {esc(record)}")
+        lines += ["", f"📈 {esc(record)}"]
     if x2_time:
-        lines.append(f"⏱ {esc(x2_time)}")
+        lines += ["", f"⏱ {esc(x2_time)}"]
     if x2_dip:
-        lines.append(f"📉 {esc(x2_dip)}")
+        # Une ligne 📉 par groupe (le caller, puis tous les callers), collées entre elles
+        lines += [""] + [f"📉 {esc(line)}" for line in x2_dip.split("\n")]
     lines.append("")
 
     title = token_title(

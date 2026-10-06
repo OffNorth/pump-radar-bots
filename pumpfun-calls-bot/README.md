@@ -262,7 +262,7 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `min_position_usd` | Ne relayer que les calls où le caller a mis au moins cette somme (0 : tous) |
 | `[message]` | `links` | Les liens sous chaque message ; `{mint}` est remplacé par l'adresse du token |
 | | `x2_time` | `true` : sous le nom du caller, le temps que mettent d'habitude ses calls à faire x2 (médiane, mesurée par le bot) |
-| | `x2_dip` | `true` : dessous, de combien ses calls baissent d'habitude sous le prix du call avant de faire x2 (médiane, mesurée par le bot, voir « Ce que valent ces chiffres ») |
+| | `x2_dip` | `true` : dessous, de combien baissent d'habitude les calls sous le prix du call avant de faire x2 : une ligne pour ce caller, une pour tous les callers (médiane, mesurée par le bot, voir « Ce que valent ces chiffres ») |
 | `[[accounts]]` | `name`, `wallet` | Comptes toujours suivis, quelle que soit leur réussite (facultatif) |
 
 Un changement de réglage est pris en compte au lancement suivant.

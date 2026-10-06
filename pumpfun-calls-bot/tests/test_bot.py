@@ -636,8 +636,13 @@ class MilestoneTest(BotCase):
         self.pump.pages = [[call("encore", 4, mint="MintC111pump")]]
         await self.bot.poll_feed()
         self.assertIn(
-            "(sur 3 calls montés à x2)" + chr(10)
+            "(sur 3 calls montés à x2)" + chr(10) * 2
             + "📉 Avant leur x2, ses calls baissent en général de 10 % sous le prix du call (sur 3 calls montés à x2)",
+            self.sender.sent[-1],
+        )
+        # Et dessous, la médiane de tous les callers (ici les mêmes 3 calls)
+        self.assertIn(
+            "📉 Avant leur x2, les calls baissent en général de 10 % sous le prix du call (tous callers, 3 calls montés à x2)",
             self.sender.sent[-1],
         )
         self.cfg.x2_dip = False
