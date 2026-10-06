@@ -48,7 +48,7 @@ Les administrateurs du channel ne paient pas et ne sont jamais sortis.
 
 | Commande | Effet |
 |---|---|
-| `/members` (ancien nom : `/abonnes`) | Qui est en essai, abonné, expiré, et le total encaissé |
+| `/members` (ancien nom : `/abonnes`) | Trois groupes (essai, abonnés, expirés) triés par échéance, 🔴/🟠 si moins de 24 h / 48 h, et le total encaissé ; coupé en plusieurs messages si la liste est longue |
 | `/gift @username 30` (ancien nom : `/offrir`) | Ajoute 30 jours à quelqu'un (ou son identifiant, qu'il obtient avec `/id`) |
 | `/remove @username` (ancien nom : `/retirer`) | Coupe l'accès de quelqu'un et le sort |
 | `/callers` | Combien de callers sont **réellement relayés** par le bot des calls (au moins le seuil `min_x2_pct` de son `config.toml`), les 15 meilleurs, et ceux qui attendent d'être retirés |

@@ -463,7 +463,8 @@ class Bot:
     async def admin_command(self, admin_id: int, command: str, args: list[str]):
         now = self.now()
         if command == "/members":
-            await self.dm(admin_id, self.members_text(now))
+            for text in self.members_texts(now):
+                await self.dm(admin_id, text)
             return
         if command == "/help":
             await self.dm(admin_id, self.admin_help())
@@ -587,20 +588,80 @@ class Bot:
         return "\n".join(lines)
 
     def members_text(self, now: float) -> str:
+        """/members en un seul texte (les tests et les petites listes) ; l'envoi réel passe par members_texts."""
+        return "\n\n".join(self.members_texts(now))
+
+    def members_texts(self, now: float) -> list[str]:
+        """/members : un résumé, puis un bloc par groupe (essai, abonnés, expirés), le plus pressé en premier.
+        Découpé en plusieurs messages si besoin (Telegram refuse plus de 4096 caractères)."""
         members = [m for m in self.store.all_members() if m.user_id not in self.admins and m.trial_used]
-        active = [m for m in members if m.until > now]
+        trial = sorted((m for m in members if m.until > now and not m.paid), key=lambda m: m.until)
+        subscribed = sorted((m for m in members if m.until > now and m.paid), key=lambda m: m.until)
+        expired = sorted((m for m in members if m.until <= now), key=lambda m: m.until, reverse=True)  # les plus récents d'abord
         payments, total = self.store.revenue()
-        lines = [
-            f"👥 <b>{len(members)}</b> people tracked: {sum(1 for m in active if not m.paid)} on trial, "
-            f"{sum(1 for m in active if m.paid)} subscribed, {len(members) - len(active)} expired.",
-            f"💰 {payments} payments, {fmt_sol(total)} SOL.",
+
+        def who(m: Member) -> str:
+            if m.username:
+                return f"{html.escape(m.shown)} (<code>{m.user_id}</code>)"
+            # Pas de pseudo : 👤 + nom cliquable (lien tg://user ouvre le profil, donc la conversation, par l'identifiant)
+            return f'👤 <a href="tg://user?id={m.user_id}">{html.escape(m.shown)}</a> (<code>{m.user_id}</code>)'
+
+        def soon(m: Member) -> str:
+            """Repère visuel : 🔴 moins de 24 h, 🟠 moins de 48 h (mêmes seuils que les rappels envoyés aux membres)."""
+            left = m.until - now
+            return "🔴" if left < 24 * 3600 else "🟠" if left < 48 * 3600 else "▫️"
+
+        blocks = [
+            "👥 <b>Group members</b>\n"
+            f"🆓 {len(trial)} on trial · ⭐ {len(subscribed)} subscribed · ⌛ {len(expired)} expired\n"
+            f"💰 {payments} payment{'s' if payments != 1 else ''} · {fmt_sol(total)} SOL collected"
         ]
-        if active:
-            lines.append("\nUpcoming expirations:")
-        for m in active[:30]:
-            kind = "subscribed" if m.paid else "trial"
-            lines.append(f"• {html.escape(m.shown)} (<code>{m.user_id}</code>): {kind}, {fmt_left(m.until - now)} left")
-        return "\n".join(lines)
+        if not members:
+            blocks.append("Nobody yet.")
+        if trial:
+            blocks.append(
+                f"🆓 <b>On trial ({len(trial)})</b> — ending soonest first\n"
+                + "\n".join(f"{soon(m)} {who(m)} · {fmt_left(m.until - now)}" for m in trial)
+            )
+        if subscribed:
+            blocks.append(
+                f"⭐ <b>Subscribed ({len(subscribed)})</b>\n"
+                + "\n".join(f"{soon(m)} {who(m)} · until {fmt_date(m.until)} ({fmt_left(m.until - now)})" for m in subscribed)
+            )
+        if expired:
+            shown = expired[:15]  # la liste des expirés ne sert qu'à relancer : les plus récents suffisent
+            blocks.append(
+                f"⌛ <b>Expired ({len(expired)})</b> — most recent\n"
+                + "\n".join(f"▫️ {who(m)} · {fmt_left(now - m.until)} ago" for m in shown)
+                + (f"\n… and {len(expired) - len(shown)} more" if len(expired) > len(shown) else "")
+            )
+        if trial or subscribed:
+            blocks.append("🔴 under 24 h · 🟠 under 48 h")
+
+        # Regroupe les blocs en messages de moins de 3500 caractères, sans couper un bloc en deux (sauf bloc géant)
+        texts: list[str] = []
+        current = ""
+        for block in blocks:
+            parts = [block]
+            if len(block) > 3500:  # un seul groupe énorme : on le coupe par lignes
+                head, *rows = block.split("\n")
+                parts, chunk = [], head
+                for row in rows:
+                    if len(chunk) + len(row) + 1 > 3500:
+                        parts.append(chunk)
+                        chunk = row
+                    else:
+                        chunk += "\n" + row
+                parts.append(chunk)
+            for part in parts:
+                if current and len(current) + len(part) + 2 > 3500:
+                    texts.append(current)
+                    current = part
+                else:
+                    current = f"{current}\n\n{part}" if current else part
+        if current:
+            texts.append(current)
+        return texts
 
     # --- ce que Telegram signale ---
 

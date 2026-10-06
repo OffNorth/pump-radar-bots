@@ -36,9 +36,14 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
   français marchent toujours** (`/abonnes`, `/offrir`, `/retirer`, `/etat`, `/aide`, et pour les abonnés `/payer`, `/abonnement`, `/prix`) : `COMMAND_ALIASES`
   dans `abobot/bot.py`. Un test le vérifie.
 - **À savoir :** les anciennes lignes déjà en base (raison d'un caller retiré, nom d'une formule déjà commandée) restent en français ; seuls les nouveaux
-  textes sont en anglais. Si tu veux « 1 month » aussi pour les commandes en cours, il n'y a rien à faire : elles expirent d'elles-mêmes.
+  textes sont en anglais (voir plus bas pour la table `callers`). Si tu veux « 1 month » aussi pour les commandes en cours, il n'y a rien à faire : elles expirent d'elles-mêmes.
+- **Branche de Valentin fusionnée dedans :** `valentin/dip-par-caller` (`/abonnes` en groupes essai / abonnés / expirés, baisse avant le x2 pour le caller
+  **et** pour tous les callers, lignes vides entre les sections d'un call) est fusionnée dans cette branche le 6 octobre. Sa logique est gardée telle quelle,
+  ses nouveaux textes sont passés en anglais (« On trial (1) », « Subscribed (1) », « Expired (3) »…). Fusionner `zig/textes-anglais` suffit donc pour avoir les deux.
+- **Base du bot des calls :** les textes français déjà enregistrés (réussite de chaque caller, 109 lignes de la table `callers`) ont été convertis à la main
+  sur le PC de zig, après une copie `data/callers.db.bak-avant-anglais`. Sur un autre PC, rien à faire : ils sont réécrits à la sélection suivante (6 h au plus).
 - **Annuler :** « Revert » de la pull request. Rien à défaire en base.
-- **Vérifié :** les deux suites de tests (189 pour `pumpfun-calls-bot`, 60 pour `abo-bot`), avec les textes attendus passés en anglais. Un balayage du code
+- **Vérifié :** les deux suites de tests (189 pour `pumpfun-calls-bot`, 61 pour `abo-bot` après la fusion), avec les textes attendus passés en anglais. Un balayage du code
   ne trouve plus de texte français dans les chaînes affichées.
 - **Pas vérifié :** aucun envoi réel sur Telegram ; la popup de l'extension n'a pas été rouverte dans Chrome (recharge l'extension pour voir le nouveau texte) ;
   les images et la vidéo des paliers étaient déjà en anglais et n'ont pas été touchées.
