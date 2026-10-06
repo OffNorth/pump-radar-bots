@@ -304,7 +304,7 @@ def format_call(
     thesis = clean_thesis(callout.thesis)
     if thesis:
         lines += ["", f"💬 <i>{esc(thesis)}</i>"]
-    if callout.media_url:
+    if callout.media_url and callout.media_url.startswith("https://"):
         lines.append(f'📎 <a href="{esc(callout.media_url)}">Attached image</a>')
 
     lines.append("")

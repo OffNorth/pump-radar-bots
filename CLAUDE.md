@@ -247,5 +247,6 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises ;
   la baisse avant le x2 est une médiane (pas la moyenne), comptée depuis le prix du call, et les calls relayés avant sa mise en place n'y entrent pas.
 - **2026-10-06** : tous les textes visibles des deux bots passent en anglais (branche `zig/textes-anglais`) ; commentaires, `config.toml` et docs restent en français. Les commandes d'administration ont des noms anglais, les anciens noms français restent acceptés.
+- **2026-10-06** : audit des deux bots, voir `CHANGEMENTS.md`. À retenir : un message que Telegram refuse (`SendError.rejected`) est sauté, pas réessayé ; le serveur de l'extension vérifie aussi l'en-tête `Host` ; la ronde d'`abo-bot` relit chaque membre avant de le sortir.
 - **Idées non faites** : essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

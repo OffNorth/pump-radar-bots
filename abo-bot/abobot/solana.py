@@ -39,7 +39,7 @@ class Rpc:
                 status = resp.status
                 data = await resp.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            raise RpcError(f"RPC Solana injoignable ({type(e).__name__})") from None
+            raise RpcError(f"Solana RPC unreachable ({type(e).__name__})") from None
         except ValueError:
             raise RpcError(f"unreadable Solana RPC response (HTTP {status})") from None
         if status == 429:

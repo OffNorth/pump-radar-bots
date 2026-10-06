@@ -32,6 +32,8 @@ from .tokens import is_solana_mint
 log = logging.getLogger("card")
 
 SIZE = 1200
+# Un logo plus grand que cela (en pixels) n'est pas décodé : sa lecture prendrait trop de mémoire
+MAX_LOGO_PIXELS = 16_000_000
 S = 2
 W = SIZE * S
 
@@ -340,6 +342,8 @@ def logo_image(raw: bytes | None, size: int, letter: str) -> Image.Image:
     if raw:
         try:
             picture = Image.open(io.BytesIO(raw))
+            if picture.width * picture.height > MAX_LOGO_PIXELS:
+                raise ValueError("logo too large")  # un petit fichier peut décompresser en gigaoctets
             picture.seek(0)
             picture = ImageOps.fit(picture.convert("RGBA"), (px, px), Image.LANCZOS)
         except Exception:  # image tronquée, format inconnu, trop grande…

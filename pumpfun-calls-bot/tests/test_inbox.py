@@ -6,7 +6,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from callsbot.config import Config, Extension
 from callsbot.inbox import (
-    DISPLAYED, IGNORED, RELAYED, Inbox, create_app, is_solana_address, message_url, tweet_created_ts, tweet_kind,
+    DISPLAYED, IGNORED, RELAYED, Inbox, create_app, is_solana_address, message_url, to_count, tweet_created_ts, tweet_kind,
 )
 from callsbot.message import format_signal, format_tweet, source_label
 from callsbot.store import Store
@@ -251,6 +251,14 @@ class HelpersTest(unittest.TestCase):
         self.assertNotIn("💬", text)
 
 
+class CountTest(unittest.TestCase):
+    def test_only_finite_numbers_are_counts(self):
+        self.assertEqual(to_count(8289), 8289)
+        self.assertEqual(to_count(8289.9), 8289)
+        for bad in (True, "12", None, float("nan"), float("inf"), float("-inf")):
+            self.assertIsNone(to_count(bad), bad)
+
+
 class ServerTest(InboxCase):
     async def asyncSetUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -276,6 +284,17 @@ class ServerTest(InboxCase):
             response = await self.client.post("/tweet", json=tweet_payload(), headers={"Origin": origin})
             self.assertEqual(response.status, 403, origin)
         self.assertEqual(self.sender.sent, [])
+
+    async def test_other_host_names_are_refused(self):
+        # DNS rebinding : une page web dont le nom pointe vers 127.0.0.1 envoie son propre nom dans l'en-tête Host
+        for host in ("evil.example", "evil.example:8790", "127.0.0.1.evil.example"):
+            response = await self.client.get("/status", headers={"Host": host})
+            self.assertEqual(response.status, 403, host)
+            response = await self.client.post("/tweet", json=tweet_payload(), headers={"Host": host})
+            self.assertEqual(response.status, 403, host)
+        self.assertEqual(self.sender.sent, [])
+        for host in ("127.0.0.1:8790", "localhost:8790"):
+            self.assertEqual((await self.client.get("/status", headers={"Host": host})).status, 200, host)
 
     async def test_form_posts_are_refused(self):
         # Un formulaire de page web peut poster sans pré-vérification, mais jamais en JSON

@@ -13,7 +13,7 @@ from decimal import Decimal
 from . import callsinfo
 from .callsinfo import CallsDbError
 from .config import LAMPORTS_PER_SOL, Config, Plan
-from .solana import Payment, RpcError
+from .solana import MAX_PAGES, PAGE, Payment, RpcError
 from .store import TRIAL, Member, Store
 from .telegram import TelegramError
 
@@ -27,6 +27,8 @@ AMOUNT_STEP = 100_000
 MATCH_WINDOW_S = DAY_S
 # En dessous, un versement non attribué est du bruit (poussières, publicités) : pas d'alerte
 DUST_LAMPORTS = 10_000_000
+# Plus long qu'un /gift ne peut offrir : au-delà, c'est une faute de frappe (ou « inf », qui ferait planter les dates)
+MAX_GIFT_DAYS = 3650
 ADMINS_REFRESH_S = 600.0
 # Une transaction que le RPC ne retrouve pas est abandonnée après ce nombre d'essais
 MAX_TX_ATTEMPTS = 20
@@ -458,7 +460,7 @@ class Bot:
         )
 
     def find(self, who: str) -> Member | None:
-        return self.store.member(int(who)) if who.isdigit() else self.store.by_username(who)
+        return self.store.member(int(who)) if who.isascii() and who.isdigit() else self.store.by_username(who)
 
     async def admin_command(self, admin_id: int, command: str, args: list[str]):
         now = self.now()
@@ -485,8 +487,8 @@ class Bot:
                 days = float(args[1].replace(",", "."))
             except (IndexError, ValueError):
                 days = 0.0
-            if days <= 0:
-                await self.dm(admin_id, "Usage: /gift <code>@username 30</code> (number of days)")
+            if not 0 < days <= MAX_GIFT_DAYS:  # écrit ainsi pour refuser aussi « nan » (toutes ses comparaisons sont fausses)
+                await self.dm(admin_id, f"Usage: /gift <code>@username 30</code> (number of days, at most {MAX_GIFT_DAYS})")
                 return
             m.until = max(now, m.until) + days * DAY_S
             self.store.update(m.user_id, until=m.until, trial_used=1, paid=1, reminded_h=None)
@@ -704,8 +706,11 @@ class Bot:
         now = self.now()
         self.store.expire_orders(now)
         await self.refresh_admins()
-        for m in self.store.present():
-            if m.user_id in self.admins:
+        for snapshot in self.store.present():
+            # Relu à chaque tour : la ronde attend le réseau pour chaque personne sortie, et un paiement a pu
+            # être crédité entre-temps à quelqu'un d'autre de la liste (sinon on sortirait quelqu'un qui vient de payer)
+            m = self.store.member(snapshot.user_id) or snapshot
+            if m.user_id in self.admins or not m.in_chat:
                 continue
             left = m.until - now
             if left <= 0:
@@ -752,6 +757,13 @@ class Bot:
             self.store.set("cursor_ready", "1")
             return
         entries = await self.rpc.signatures(wallet, until=self.store.get("cursor") or None)
+        if len(entries) >= PAGE * MAX_PAGES:
+            # Les plus anciennes ne sont pas dans la liste et le repère va sauter par-dessus : un paiement a pu être manqué
+            log.error("%d new transactions at once on the wallet: the oldest were not read", len(entries))
+            await self.tell_owner(
+                f"⚠️ {len(entries)} transactions arrived at once on the wallet (spam?). The oldest ones were not read: "
+                "if a member says they paid and got nothing, check the wallet history and use /gift."
+            )
         for entry in reversed(entries):
             signature = entry["signature"]
             if not entry.get("err") and not self.store.has_payment(signature):

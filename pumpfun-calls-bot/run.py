@@ -177,10 +177,10 @@ async def run_bot(cfg: Config, console: bool) -> int:
         else:
             sender = Telegram(session, cfg.telegram_token, cfg.telegram_chat_id, cfg.link_preview)
             try:
-                log.info("Bot Telegram @%s, envoi vers %s", await sender.me(), cfg.telegram_chat_id)
+                log.info("Telegram bot @%s, sending to %s", await sender.me(), cfg.telegram_chat_id)
             except SendError as e:
                 if e.permanent:
-                    log.error("Telegram : %s", e)
+                    log.error("Telegram: %s", e)
                     return 2
                 log.warning("Telegram: %s (the bot will retry)", e)
         store = Store(cfg.db_path)

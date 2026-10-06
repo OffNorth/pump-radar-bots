@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -39,6 +40,8 @@ NOT_CALLS = {
 # Une adresse inconnue de Jupiter et de DexScreener n'est pas redemandée avant ce délai
 UNKNOWN_TTL_S = 600.0
 LOOPBACK = {"127.0.0.1", "::1"}
+# Noms sous lesquels l'extension appelle le bot : tout autre en-tête Host est refusé (voir guard)
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 # Sites dont un lien de message est accepté tel quel dans un message Telegram
 MESSAGE_HOSTS = {"x.com", "twitter.com", "truthsocial.com"}
 X_HOSTS = {"x.com", "twitter.com"}
@@ -75,6 +78,13 @@ def message_url(url) -> str:
     parsed = urlparse(url)
     host = parsed.netloc.lower().removeprefix("www.")
     return url if parsed.scheme == "https" and host in MESSAGE_HOSTS else ""
+
+
+def to_count(value) -> int | None:
+    """Un nombre d'abonnés lu dans la requête de l'extension. None si ce n'est pas un nombre fini (NaN, infini)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return int(value)
 
 
 def tweet_kind(verb) -> str:
@@ -169,7 +179,7 @@ class Inbox:
                         mint = candidate
                         break
             followers = payload.get("followers")
-            followers = int(followers) if isinstance(followers, (int, float)) and not isinstance(followers, bool) else None
+            followers = to_count(followers)
             message = format_tweet(
                 author, str(payload.get("name") or ""), followers, kind, text, url, mint, token, self.cfg.links, now
             )
@@ -197,7 +207,7 @@ class Inbox:
             return self._ignore("invalid address")
         author = str(payload.get("author") or "").strip()[:60]
         followers = payload.get("followers")
-        followers = int(followers) if isinstance(followers, (int, float)) and not isinstance(followers, bool) else None
+        followers = to_count(followers)
         # Un auteur dont le nombre d'abonnés n'est pas connu (autre page que J7Tracker) n'est pas écarté
         if followers is not None and followers < rule.min_followers:
             return self._ignore(f"author with few followers ({followers})")
@@ -270,19 +280,22 @@ def create_app(inbox: Inbox) -> web.Application:
             return _json(request, {"ok": False, "error": "origin refused"}, 403)
         if request.remote not in LOOPBACK:
             return _json(request, {"ok": False, "error": "restricted to this computer"}, 403)
+        # Contre le « DNS rebinding » : une page web dont le nom pointerait vers 127.0.0.1 enverrait un autre Host
+        if request.url.host not in LOCAL_HOSTS:
+            return _json(request, {"ok": False, "error": "host refused"}, 403)
         if request.method == "OPTIONS":
             return web.Response(status=204, headers=_cors(request))
         if request.method == "POST" and request.content_type != "application/json":
-            return _json(request, {"ok": False, "error": "Content-Type application/json requis"}, 415)
+            return _json(request, {"ok": False, "error": "Content-Type application/json required"}, 415)
         return await handler(request)
 
     async def body(request: web.Request) -> dict:
         try:
             data = await request.json()
         except ValueError:
-            raise web.HTTPBadRequest(text="JSON invalide") from None
+            raise web.HTTPBadRequest(text="invalid JSON") from None
         if not isinstance(data, dict):
-            raise web.HTTPBadRequest(text="objet JSON attendu")
+            raise web.HTTPBadRequest(text="JSON object expected")
         return data
 
     async def status(request: web.Request):

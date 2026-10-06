@@ -22,6 +22,46 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-06 : audit des deux bots (bugs, sécurité, vitesse) et corrections
+
+- **Branche :** `zig/textes-anglais` (même branche que le passage à l'anglais). **Auteur :** zig, avec Claude.
+- **Méthode :** relecture du code des deux bots (flux, envoi, paiements, serveur de l'extension, base), corrections, un test par correction.
+  Aucun secret trouvé dans Git (`git ls-files` : seulement les `.env.example`) ni dans l'historique.
+- **Bugs corrigés :**
+  1. *Bot des calls, un message refusé bloquait tout.* Si Telegram refusait UN message (texte invalide, trop long), le call restait en tête
+     de file et était réessayé à chaque relevé : tous les calls suivants attendaient jusqu'à 30 minutes (âge maximum). Maintenant ce call est
+     noté `refuse` dans la base, signalé dans le journal, et les suivants partent. Un mauvais token ou un channel introuvable ne comptent pas :
+     là on réessaie, comme avant (`SendError.rejected`, `BAD_MESSAGE_WORDS` dans `telegram.py`).
+  2. *abo-bot, la ronde pouvait sortir quelqu'un qui venait de payer.* La ronde (toutes les 60 s) lit la liste des présents, puis sort les
+     expirés un par un en attendant Telegram à chaque fois. Un paiement crédité pendant ce temps était ignoré (fiche périmée) : la personne était
+     sortie et recevait « accès terminé » juste après avoir payé. Chaque fiche est maintenant relue avant d'être jugée. Reproduit par un test avant la correction.
+  3. *abo-bot, trop de transactions d'un coup sur le wallet.* Au-delà de 5 000 nouvelles transactions entre deux lectures (20 s), les plus anciennes
+     n'étaient pas lues et le repère sautait par-dessus (un paiement manqué sans le moindre message). Quelqu'un pouvait le provoquer en envoyant
+     du spam pour quelques centimes. Le bot prévient maintenant le propriétaire et le journal.
+  4. *abo-bot, `/gift` avec `nan`, `inf` ou un nombre énorme* donnait une date impossible et faisait planter les messages suivants à cette personne.
+     Le nombre de jours doit être entre 0 et 3 650. Un identifiant écrit avec des chiffres non ASCII ne plante plus la commande.
+  5. *Extension : un nombre d'abonnés `NaN` ou infini* (JSON de Python l'accepte) faisait une erreur 500 ; il est maintenant ignoré.
+- **Sécurité renforcée :**
+  - Serveur local de l'extension (`127.0.0.1:8790`) : l'en-tête `Host` doit être `127.0.0.1`, `localhost` ou `::1`. Contre le « DNS rebinding »
+    (une page web dont le nom pointerait vers l'ordinateur pour lire `/status`). Origine et boucle locale étaient déjà contrôlées.
+  - Le lien « Attached image » d'un call n'est affiché que s'il commence par `https://` (un caller ne choisit pas un autre schéma de lien).
+  - Logo des images de paliers : seulement en `https://`, et refusé au-delà de 16 millions de pixels (un petit fichier peut se décompresser
+    en plusieurs gigaoctets de mémoire).
+  - abo-bot : l'adresse du RPC (`[payment] rpc_url`) doit être en `https://` ; `http://` n'est accepté que vers `localhost`. Avant, le message
+    d'erreur disait « https » mais `http://` passait, et ces adresses contiennent souvent une clé d'accès.
+- **Vitesse :** rien d'anormal trouvé. Délai de détection (7,5 s) et fiches en parallèle inchangés ; les requêtes de la base sont petites
+  (tables indexées, seuls les calls relayés sont gardés) ; les prix sont relevés par lots de 30.
+- **Restes de français passés en anglais :** « Erreur inattendue », « injoignable », « en panne », « demande d'attendre », réponses d'erreur du serveur local.
+- **Connu et laissé tel quel (choix, pas oubli) :**
+  - Un call dont l'envoi échoue (panne de Telegram) n'est retenté que tant que le bot tourne : s'il s'arrête avant, il est perdu (la liste d'attente est en mémoire).
+  - L'« expéditeur » d'un paiement est le payeur des frais : quelqu'un peut utiliser un autre wallet pour obtenir un deuxième essai avec dépôt. Décrit dans `CLAUDE.md`.
+  - Tout programme de ce PC peut poster au serveur de l'extension (il n'a pas d'authentification) : c'est voulu, il n'écoute que sur la boucle locale.
+  - Les alertes de paliers avec vidéo attendent la fabrication (5 à 7 s) les unes après les autres.
+- **Annuler :** « Revert » de la pull request. Rien à défaire en base (`refuse` est un nouveau statut de la table `calls`, sans effet sur l'existant).
+- **Vérifié :** 195 tests pour `pumpfun-calls-bot`, 65 pour `abo-bot`, dont un test par correction ci-dessus.
+- **Pas vérifié :** aucun envoi réel (le refus d'un message par Telegram est simulé), et pas d'attaque DNS rebinding réelle (l'en-tête `Host` est testé).
+- **À faire :** redémarrer les deux bots pour que les corrections soient actives.
+
 ## 2026-10-06 : les deux bots parlent anglais (messages, réponses, journaux, erreurs)
 
 - **Branche :** `zig/textes-anglais`, posée sur `zig/baisse-avant-x2`. **Auteur :** zig, avec Claude.

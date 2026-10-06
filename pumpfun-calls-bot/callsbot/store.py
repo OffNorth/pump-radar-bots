@@ -17,6 +17,7 @@ from .selection import Verdict
 SENT = "envoye"
 SHOWN = "affiche"  # affiché dans la console, Telegram n'étant pas configuré
 TOO_OLD = "trop_vieux"  # découvert trop tard (bot arrêté entre-temps)
+REJECTED = "refuse"  # Telegram refuse ce message-là (texte invalide ou trop long) : inutile de le réessayer
 
 # Changement de la liste des bons callers
 ADDED = "ajoute"

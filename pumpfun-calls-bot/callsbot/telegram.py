@@ -26,6 +26,8 @@ CARDS_DIR = ROOT / "data" / "cards"
 MAX_RATE_LIMIT_WAIT_S = 60.0
 # La liste des administrateurs du channel est relue au plus toutes les 10 minutes
 ADMINS_REFRESH_S = 600.0
+# Morceaux de la réponse 400 de Telegram qui disent que le message lui-même est refusé (et non un réglage)
+BAD_MESSAGE_WORDS = ("parse entities", "message is too long", "caption is too long", "too many entities", "entities")
 # Temps laissé à l'envoi d'un message avec fichier (image de 0,4 Mo, vidéo de 0,3 Mo), en secondes
 UPLOAD_TIMEOUT_S = 45
 
@@ -33,9 +35,12 @@ UPLOAD_TIMEOUT_S = 45
 class SendError(Exception):
     """Message non envoyé. permanent = réessayer ne servira à rien sans corriger un réglage."""
 
-    def __init__(self, message: str, permanent: bool = False):
+    def __init__(self, message: str, permanent: bool = False, rejected: bool = False):
         super().__init__(message)
         self.permanent = permanent
+        # Telegram refuse CE message (texte invalide, trop long) : le réessayer ne marchera jamais, et pendant ce
+        # temps il bloquerait tous les calls suivants. Différent de permanent, qui concerne un réglage (token, channel).
+        self.rejected = rejected
 
 
 def explain(status: int, description: str) -> str:
@@ -78,7 +83,7 @@ class Telegram:
                     status = resp.status
                     data = await resp.json(content_type=None)
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                raise SendError(f"Telegram injoignable ({type(e).__name__})") from None
+                raise SendError(f"Telegram unreachable ({type(e).__name__})") from None
             except ValueError:
                 raise SendError(f"unreadable Telegram response (HTTP {status})") from None
 
@@ -88,13 +93,14 @@ class Telegram:
             if status == 429:
                 wait = float(((data or {}).get("parameters") or {}).get("retry_after") or 5)
                 if attempt < 2 and wait <= MAX_RATE_LIMIT_WAIT_S:
-                    log.warning("Telegram demande d'attendre %.0f s", wait)
+                    log.warning("Telegram asks to wait %.0f s", wait)
                     await asyncio.sleep(wait + 0.5)
                     continue
                 raise SendError(f"Telegram is rate limiting (wait {wait:.0f} s)")
             if status >= 500:
-                raise SendError(f"Telegram en panne (HTTP {status})")
-            raise SendError(explain(status, description), permanent=True)
+                raise SendError(f"Telegram is down (HTTP {status})")
+            rejected = status == 400 and any(word in description.lower() for word in BAD_MESSAGE_WORDS)
+            raise SendError(explain(status, description), permanent=True, rejected=rejected)
         raise SendError("Telegram is rate limiting")
 
     async def send(self, text: str, reply_to: int | None = None) -> int | None:
@@ -200,7 +206,7 @@ class Console:
         return None
 
     async def send_admins(self, text: str) -> int:
-        await self.send("[aux administrateurs]\n" + text)
+        await self.send("[to the administrators]\n" + text)
         return 1
 
     async def send_photo(self, photo: bytes, caption: str, reply_to: int | None = None) -> None:

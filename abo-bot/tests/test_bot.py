@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from abobot.bot import AMOUNT_STEP, DAY_S, Bot, fmt_left, fmt_sol
 from abobot.config import LAMPORTS_PER_SOL, Config, ConfigError, Plan, parse_config
@@ -145,6 +146,42 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("removed you from the group", self.tg.sent[-1][1])
         await self.bot.sweep()
         self.assertEqual(len(self.tg.methods("banChatMember")), 1)
+
+    async def test_member_who_pays_during_the_sweep_is_not_kicked(self):
+        # La ronde attend le réseau à chaque personne sortie : un paiement crédité pendant ce temps ne doit pas être ignoré
+        await self.bot.handle(joined(ALICE))
+        await self.bot.handle(joined(BOB))
+        self.clock += 8 * DAY_S
+        real_call = self.tg.call
+
+        async def call(method, payload=None, timeout=15):
+            result = await real_call(method, payload, timeout)
+            if method == "banChatMember" and payload["user_id"] == 100:
+                self.store.update(200, until=self.clock + 30 * DAY_S, paid=1)  # le paiement de Bob arrive à ce moment
+            return result
+
+        self.tg.call = call
+        await self.bot.sweep()
+        banned = [p["user_id"] for p in self.tg.methods("banChatMember")]
+        self.assertEqual(banned, [100])
+        self.assertEqual(self.store.member(200).in_chat, 1)
+
+    async def test_gift_refuses_absurd_numbers_of_days(self):
+        await self.bot.handle(joined(ALICE))
+        for days in ("nan", "inf", "-5", "0", "99999", "abc"):
+            await self.bot.handle(private(OWNER, f"/gift @alice {days}"))
+            self.assertIn("Usage: /gift", self.tg.texts(1)[-1], days)
+        self.assertLess(self.store.member(100).until, self.clock + 8 * DAY_S)  # rien n'a été ajouté
+        await self.bot.handle(private(OWNER, "/gift @alice 30"))
+        self.assertIn("access until", self.tg.texts(1)[-1])
+
+    async def test_wallet_flooded_with_transactions_warns_the_owner(self):
+        # Seuil réduit pour le test : le vrai (5 000 transactions en 20 s) est trop gros pour un faux RPC
+        with mock.patch.multiple("abobot.bot", PAGE=10, MAX_PAGES=1):
+            for i in range(12):
+                self.rpc.add(f"spam{i}", 0)
+            await self.bot.check_payments()
+        self.assertIn("transactions arrived at once", self.tg.texts(1)[-1])
 
     async def test_expired_member_coming_back_is_kicked_again(self):
         await self.bot.handle(joined(ALICE))

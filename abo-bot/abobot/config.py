@@ -11,6 +11,7 @@ import tomllib
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -139,8 +140,11 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     if not WALLET_RE.match(wallet):
         raise ConfigError(f"[payment] wallet: \"{wallet}\" is not a Solana address")
     rpc_url = str(payment.get("rpc_url") or DEFAULT_RPC).strip()
-    if not rpc_url.startswith(("https://", "http://")):
-        raise ConfigError("[payment] rpc_url must be an https:// address")
+    # http:// seulement vers cet ordinateur : l'adresse d'un RPC contient souvent une clé, qui ne doit pas circuler en clair
+    parsed = urlparse(rpc_url)
+    local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    if not parsed.hostname or not (parsed.scheme == "https" or (parsed.scheme == "http" and local)):
+        raise ConfigError("[payment] rpc_url must be an https:// address (http:// only for localhost)")
 
     hours = reminders.get("hours", [48, 24])
     if not isinstance(hours, list) or any(isinstance(h, bool) or not isinstance(h, (int, float)) or h <= 0 for h in hours):

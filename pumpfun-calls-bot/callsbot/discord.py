@@ -113,13 +113,13 @@ class Discord:
             ) as resp:
                 status = resp.status
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            raise DiscordError(f"Discord injoignable ({type(e).__name__})") from None
+            raise DiscordError(f"Discord unreachable ({type(e).__name__})") from None
         if status in (200, 204):
             return
         if status == 429:
             raise DiscordError("Discord is rate limiting")
         if status >= 500:
-            raise DiscordError(f"Discord en panne (HTTP {status})")
+            raise DiscordError(f"Discord is down (HTTP {status})")
         raise DiscordError(explain(status), permanent=True)
 
 

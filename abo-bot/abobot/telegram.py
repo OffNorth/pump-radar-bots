@@ -70,7 +70,7 @@ class Telegram:
                     self._sync_clock(resp.headers.get("Date"))
                     data = await resp.json(content_type=None)
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                raise TelegramError(f"Telegram injoignable ({type(e).__name__})") from None
+                raise TelegramError(f"Telegram unreachable ({type(e).__name__})") from None
             except ValueError:
                 raise TelegramError("unreadable Telegram response") from None
 
@@ -80,7 +80,7 @@ class Telegram:
             if status == 429:
                 wait = float(((data or {}).get("parameters") or {}).get("retry_after") or 5)
                 if attempt < 2 and wait <= MAX_RATE_LIMIT_WAIT_S:
-                    log.warning("Telegram demande d'attendre %.0f s", wait)
+                    log.warning("Telegram asks to wait %.0f s", wait)
                     await asyncio.sleep(wait + 0.5)
                     continue
             raise TelegramError(f"{method} rejected (HTTP {status}: {description})", status, description)

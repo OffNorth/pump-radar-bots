@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from callsbot.config import Link, Selection
 from callsbot.message import (
@@ -214,6 +215,13 @@ class FormatTest(unittest.TestCase):
         text = format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW, "x2 on 82%", "Their x2s arrive <vite>")
         self.assertIn("📈 x2 on 82%" + chr(10) * 2 + "⏱ Their x2s arrive &lt;vite&gt;" + chr(10), text)
         self.assertNotIn("⏱", format_call("cupsey", parse_feed_item(FEED_ITEM), None, LINKS, NOW))
+
+    def test_attached_image_link_must_be_https(self):
+        callout = parse_feed_item(FEED_ITEM)
+        safe = format_call("cupsey", replace(callout, media_url="https://cdn.example/pic.png"), None, LINKS, NOW)
+        self.assertIn('<a href="https://cdn.example/pic.png">Attached image</a>', safe)
+        for url in ("http://cdn.example/pic.png", "javascript:alert(1)", "tg://resolve?domain=x", "ftp://x/y"):
+            self.assertNotIn("Attached image", format_call("cupsey", replace(callout, media_url=url), None, LINKS, NOW), url)
 
     def test_x2_dip_line(self):
         self.assertEqual(x2_dip_text([], []), "")

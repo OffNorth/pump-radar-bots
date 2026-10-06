@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from callsbot.config import ConfigError, load_config, parse_config, read_env_file
-from callsbot.telegram import explain
+from callsbot.telegram import SendError, Telegram, explain
 
 WALLET = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"
 
@@ -127,6 +127,48 @@ class TelegramErrorsTest(unittest.TestCase):
         self.assertIn("administrator", explain(403, "Forbidden: bot is not a member of the channel chat"))
         self.assertIn("administrator", explain(400, "Bad Request: need administrator rights in the channel chat"))
         self.assertIn("can't parse entities", explain(400, "Bad Request: can't parse entities"))
+
+
+class FakeResponse:
+    def __init__(self, status, data):
+        self.status, self._data = status, data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, content_type=None):
+        return self._data
+
+
+class FakeSession:
+    def __init__(self, status, data):
+        self.response = FakeResponse(status, data)
+
+    def post(self, url, **kwargs):
+        return self.response
+
+
+class RejectedMessageTest(unittest.IsolatedAsyncioTestCase):
+    async def send_with(self, status, description):
+        telegram = Telegram(FakeSession(status, {"ok": False, "description": description}), "123:SECRETVALUE", "@chan")
+        with self.assertRaises(SendError) as raised:
+            await telegram.send("hello")
+        return raised.exception
+
+    async def test_unusable_message_is_flagged_as_rejected(self):
+        for description in ("Bad Request: can't parse entities: Unsupported start tag", "Bad Request: message is too long"):
+            error = await self.send_with(400, description)
+            self.assertTrue(error.rejected and error.permanent, description)
+
+    async def test_settings_problems_are_not_rejections(self):
+        # Mauvais token, channel introuvable, droits manquants : tous les messages échouent, on réessaie après correction
+        for status, description in ((401, "Unauthorized"), (400, "Bad Request: chat not found"), (403, "Forbidden: bot was kicked")):
+            error = await self.send_with(status, description)
+            self.assertTrue(error.permanent and not error.rejected, description)
+            self.assertNotIn("SECRETVALUE", str(error))  # le token ne sort jamais dans un message d'erreur
 
 
 if __name__ == "__main__":

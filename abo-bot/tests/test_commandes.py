@@ -11,7 +11,7 @@ from pathlib import Path
 
 from abobot import callsinfo
 from abobot.bot import DAY_S, Bot
-from abobot.config import LAMPORTS_PER_SOL, Config, Plan, parse_config
+from abobot.config import LAMPORTS_PER_SOL, Config, ConfigError, Plan, parse_config
 from abobot.store import Store
 
 from .test_bot import ALICE, NOW, OWNER, WALLET, FakeRpc, FakeTelegram, private
@@ -259,6 +259,14 @@ class ConfigTest(unittest.TestCase):
         root = Path(tempfile.gettempdir()) / "abo-bot"
         cfg = parse_config({**self.RAW, "calls_bot": {"db_path": "../ailleurs/c.db"}}, {}, root)
         self.assertEqual(cfg.calls_db_path, (root.parent / "ailleurs" / "c.db").resolve())
+
+    def test_rpc_address_must_be_https_unless_local(self):
+        # L'adresse d'un RPC contient souvent une clé d'accès : elle ne circule pas en clair sur Internet
+        for url in ("https://api.mainnet-beta.solana.com", "http://localhost:8899", "http://127.0.0.1:8899"):
+            self.assertEqual(parse_config({**self.RAW, "payment": {"wallet": WALLET, "rpc_url": url}}, {}).rpc_url, url)
+        for url in ("http://rpc.example.com/KEY", "http://localhost.evil.example", "ftp://x", "https://", "rpc.example.com"):
+            with self.assertRaises(ConfigError, msg=url):
+                parse_config({**self.RAW, "payment": {"wallet": WALLET, "rpc_url": url}}, {})
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from .discord import DiscordError
 from .message import format_call, format_change, format_milestone, format_selection, x2_dip_text, x2_time_text
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
-from .store import ADDED, LEFT_RANKING, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
+from .store import ADDED, LEFT_RANKING, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
 from .telegram import SendError
 
 log = logging.getLogger("bot")
@@ -269,6 +269,11 @@ class Bot:
             try:
                 await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
             except SendError as e:
+                if e.rejected:
+                    # Telegram refuse ce message-là : le garder en attente bloquerait tous les calls suivants
+                    self.store.record(callout, caller, REJECTED, self.clock())
+                    self._warn(f"Call by {caller} on {callout.mint} rejected by Telegram, skipped: {e}")
+                    continue
                 self._warn(f"Call by {caller} on {callout.mint} not sent: {e}")
                 self.pending = todo[i:]  # retentés au prochain relevé, dans le même ordre
                 break
@@ -387,7 +392,7 @@ class Bot:
                 # Une erreur imprévue ne doit pas arrêter le bot
                 failures += 1
                 pause = 60.0
-                log.exception("Erreur inattendue")
+                log.exception("Unexpected error")
             if pause:
                 await asyncio.sleep(pause)
 
@@ -407,7 +412,7 @@ class Bot:
             await asyncio.sleep(self.cfg.alerts.check_s)
 
     async def run(self):
-        followed = [f"{len(self.good)} bons callers"] if self.cfg.selection.enabled else []
+        followed = [f"{len(self.good)} good callers"] if self.cfg.selection.enabled else []
         followed += [account.name for account in self.cfg.accounts]
         log.info("Following %s; one poll every %.0f s", ", ".join(followed), self.cfg.interval_s)
         await asyncio.gather(self.pump_loop(), self.milestone_loop())

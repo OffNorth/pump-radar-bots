@@ -6,7 +6,7 @@ from unittest import mock
 from callsbot.bot import SAFE_INTERVAL_S, Bot
 from callsbot.config import Account, Alerts, Config, Selection
 from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun, RateLimited
-from callsbot.store import SENT, SHOWN, TOO_OLD, Store
+from callsbot.store import REJECTED, SENT, SHOWN, TOO_OLD, Store
 from callsbot.telegram import SendError
 from callsbot.tokens import TokenInfo
 
@@ -377,6 +377,24 @@ class FeedTest(BotCase):
         self.assertEqual(await self.bot.poll_feed(), 2)
         self.assertIn("MintA111pump", self.sender.sent[0])
         self.assertIn("MintB222pump", self.sender.sent[1])
+        self.assertEqual(await self.bot.poll_feed(), 0)
+
+    async def test_call_rejected_by_telegram_does_not_block_the_next_ones(self):
+        # Un message que Telegram refuse (texte invalide) ne doit pas rester en tête de file : il bloquerait tous les calls suivants
+        await self.ready()
+        self.pump.pages = [[call("second", 10, mint="MintB222pump"), call("premier", 60), call("ancien", 3600)]]
+        real_send = self.sender.send
+
+        async def send(text, reply_to=None):
+            if "MintA111pump" in text:
+                raise SendError("Bad Request: can't parse entities", permanent=True, rejected=True)
+            return await real_send(text, reply_to)
+
+        self.sender.send = send
+        self.assertEqual(await self.bot.poll_feed(), 1)  # le second part malgré le refus du premier
+        self.assertIn("MintB222pump", self.sender.sent[0])
+        self.assertEqual(self.store.count(REJECTED), 1)
+        self.assertEqual(self.bot.pending, [])  # rien à réessayer
         self.assertEqual(await self.bot.poll_feed(), 0)
 
     async def test_old_call_skipped(self):

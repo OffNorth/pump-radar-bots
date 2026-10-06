@@ -171,6 +171,8 @@ class MarketData:
                     break
             else:
                 return None
+        if not image.startswith("https://"):
+            return None  # une adresse fournie par une source externe : jamais autre chose que du https
         return await self._get(image, raw=True)
 
     async def fetch(self, mint: str, call_ts: float, now: float) -> Market:

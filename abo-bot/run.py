@@ -126,9 +126,9 @@ async def every(seconds: float, what: str, action):
         try:
             await action()
         except (RpcError, TelegramError) as e:
-            log.warning("%s : %s", what, e)
+            log.warning("%s: %s", what, e)
         except Exception:
-            log.exception("%s : erreur inattendue", what)
+            log.exception("%s: unexpected error", what)
         await asyncio.sleep(seconds)
 
 

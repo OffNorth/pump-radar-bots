@@ -190,7 +190,7 @@ class PumpFun:
                     self.note_server_time(resp.headers.get("Date", ""), time.time())
                     text = await resp.text()
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                raise ApiError(f"pump.fun injoignable ({type(e).__name__})") from None
+                raise ApiError(f"pump.fun unreachable ({type(e).__name__})") from None
 
         if status == 429:
             try:
