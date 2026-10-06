@@ -271,6 +271,29 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.bot.handle(private(BOB, "/offrir 200 999"))
         self.assertIsNone(self.store.member(200))
 
+    async def test_abonnes_groupes_et_decoupe(self):
+        """/abonnes : blocs essai / abonnés / expirés, triés par échéance ; découpé si la liste est longue."""
+        await self.bot.handle(joined(ALICE))
+        await self.bot.handle(private(OWNER, "/offrir @alice 30"))      # alice : abonnée
+        await self.bot.handle(joined(BOB))                               # bob : en essai
+        text = self.bot.members_text(self.clock)
+        self.assertIn("En essai (1)", text)
+        self.assertIn("Abonnés (1)", text)
+        self.assertNotIn("Expirés (", text)
+        self.store.touch({"id": 777, "first_name": "Sans Pseudo"}, self.clock)  # personne sans @pseudo
+        self.store.update(777, trial_used=1, until=self.clock + DAY_S)
+        self.assertIn('👤 <a href="tg://user?id=777">Sans Pseudo</a>', self.bot.members_text(self.clock))
+        self.store.update(777, until=self.clock - 1)                     # expire aussitôt
+        self.clock += 40 * DAY_S                                         # tout le monde a expiré
+        self.assertIn("Expirés (3)", self.bot.members_text(self.clock))
+        # Liste énorme : plusieurs messages, aucun au-dessus de la limite Telegram
+        for i in range(300):
+            self.store.touch({"id": 5000 + i, "username": f"user{i}", "first_name": "x"}, self.clock)
+            self.store.update(5000 + i, trial_used=1, until=self.clock + (i + 1) * 3600)
+        texts = self.bot.members_texts(self.clock)
+        self.assertGreater(len(texts), 1)
+        self.assertTrue(all(len(t) < 4096 for t in texts))
+
     async def test_join_request(self):
         request = {"chat_join_request": {"chat": {"id": CHAT}, "from": ALICE, "user_chat_id": 100}}
         await self.bot.handle(request)
