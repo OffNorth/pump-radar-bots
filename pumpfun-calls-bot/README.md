@@ -221,6 +221,13 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
   ×1,63.
 - **Un palier sauté n'est pas rattrapé** : un call qui passe d'un coup de ×1 à ×6 donne
   l'alerte ×5, pas l'alerte ×2.
+- **Un palier n'est annoncé qu'après un second avis** (`[alerts] confirm_ratio`) : le prix est
+  redemandé à DexScreener et à Jupiter, et l'alerte ne part que si les deux sont d'accord (au
+  plus du simple au double). Si une seule source connaît le token, le prix est comparé au relevé
+  précédent : un bond de plus de ×2 en 30 secondes attend le relevé suivant. Le 4 octobre 2026,
+  sans ce contrôle, un seul relevé faux avait fait partir une alerte ×20 sur un token resté
+  sous ×1,4. Ce que ça n'empêche pas : une source seule qui donnerait le même prix faux à deux
+  relevés de suite, ou les deux sources fausses en même temps.
 
 ## Comment il se comporte
 
@@ -254,6 +261,7 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | `[alerts]` | `multiples` | Les paliers annoncés (`[2, 5, 10, 20]`) |
 | | `track_hours` | Durée de suivi d'un call après sa publication (72) |
 | | `check_s` | Délai entre deux relevés de prix (30, qui est aussi le minimum) |
+| | `confirm_ratio` | Second avis avant d'annoncer un palier : écart maximal accepté entre les deux sources de prix, ou avec le relevé précédent si une seule connaît le token (2 = du simple au double ; 0 : aucun contrôle ; au moins 1,1) |
 | | `image_from` | Palier à partir duquel l'alerte part avec l'image du call (5 ; 0 : jamais) |
 | | `video` | `true` : une vidéo de 7 secondes à la place de l'image, à partir du même palier (`false`). Demande le paquet `imageio-ffmpeg` |
 | `[polling]` | `interval_s` | Délai entre deux requêtes à pump.fun, donc entre deux relevés des nouveaux calls (7,5 ; au moins 7,5). Un call est vu en moyenne après la moitié de ce délai |
@@ -302,7 +310,8 @@ affiché de cette façon est considéré comme traité et ne sera pas envoyé en
   pas documentée : si elle change, le bot l'écrit dans son journal (« illisible ») et il
   faudra l'adapter.
 - **Prix.** Les paliers sont calculés avec les prix de DexScreener (Jupiter en secours),
-  comparés au prix du call donné par pump.fun.
+  comparés au prix du call donné par pump.fun. Ces sources peuvent se tromper : un palier
+  n'est annoncé que si les deux s'accordent (voir « second avis » plus haut).
 - **Liens Terminal et Axiom.** Leurs formats (`trade.padre.gg/trade/solana/<adresse>` et
   `axiom.trade/t/<adresse>?chain=sol`) sont ceux que J7Tracker utilise lui-même ; ils
   n'ont pas été ouverts avec un compte connecté. Si l'un n'ouvre pas le bon token chez

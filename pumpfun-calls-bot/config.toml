@@ -42,6 +42,19 @@ multiples = [2, 5, 10, 20]
 track_hours = 72
 # Délai entre deux relevés de prix, en secondes (30 au minimum).
 check_s = 30
+# Second avis avant d'annoncer un palier. Quand un relevé franchit un palier, le prix est redemandé
+# aux deux sources (DexScreener et Jupiter) et l'alerte ne part que si elles sont d'accord : la plus
+# haute ne doit pas dépasser la plus basse de plus de ce rapport (2 = au plus le double). Sinon le
+# relevé est ignoré (ni alerte, ni note dans la base) et le journal donne les deux prix.
+# Si une seule source connaît le token (environ 1 sur 10, souvent les tout nouveaux), le prix est
+# comparé au relevé précédent, 30 s avant : s'il n'a pas bondi de plus que ce rapport, l'alerte part
+# tout de suite ; sinon elle attend le relevé suivant et ne part que si le palier y est encore.
+# Pourquoi : le 4 octobre 2026, un seul relevé faux (×1 724 297 sur un token resté sous ×1,4) a fait
+# partir une alerte ×20 dans le channel. Mesuré le 7 octobre sur 115 tokens : les deux sources donnent
+# le même prix à 3 % près 9 fois sur 10, 42 % d'écart au pire (pool de 341 $).
+# Plus petit (1.3) : plus strict, mais un vrai palier peut être retardé de 30 s ou manqué quand le prix
+# bouge vite. 0 : aucun contrôle, comme avant. Minimum 1.1.
+confirm_ratio = 2
 # À partir de ce palier, l'alerte part avec une image du call : logo, market cap au call,
 # graphique depuis le call, gain. 0 : jamais d'image. Pour y mettre ta mascotte, dépose
 # un fichier assets/mascotte.png (fond transparent) : elle prend le coin en bas à droite.

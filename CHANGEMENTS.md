@@ -22,6 +22,66 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-07 : second avis avant d'annoncer un palier (après une fausse alerte ×20)
+
+- **Branche :** `zig/garde-fou-prix` (part de `zig/textes-anglais`). **Auteur :** zig, avec Claude. **Bot concerné :** `pumpfun-calls-bot`.
+- **Ce qui s'est passé.** Le 4 octobre 2026 à 05:41 UTC (07:41 à l'horloge du PC, qui retarde de 2 h), le bot a annoncé dans le channel
+  « ×20 atteint » sur le call Titcoin de slingoor (`2z1s9nrj…pump`, message du call n° 524), avec un multiple de **×1 724 297** : market cap
+  affichée d'environ 1 690 milliards de dollars. C'était faux. Preuves :
+  - Bougies GeckoTerminal du seul pool actif (Titcoin / WBTC, PumpSwap) : à cette minute le token valait 0,000826 $, soit **×0,84** le prix du
+    call. Plus haut atteint dans les 72 h de suivi : **×1,39** (5 octobre, 02:00 UTC). Il n'a jamais touché x2.
+  - Le relevé fautif vaut 1 697,58 $ pour un token à 0,0008 $. Aucun échange n'avait eu lieu dans le pool depuis 38 minutes.
+  - Trois jours après, DexScreener, Jupiter et GeckoTerminal donnent tous 0,00104 $ (×1,06).
+- **La cause.** Côté bot : `check_milestones` croyait **un seul relevé d'une seule source**, sans aucun contrôle, annonçait tout de suite et gardait
+  le chiffre pour toujours (et comme ×20 est le dernier palier, le call sortait du suivi : le prix n'a jamais été relu). Côté source : **non
+  identifiée**. Le journal ne gardait ni la source (DexScreener ou Jupiter) ni le prix reçu. Ce qu'on peut écarter : un mauvais pool choisi par
+  notre code (DexScreener ne connaît qu'une paire pour ce token) et une erreur d'unité chez nous (le même code avait donné environ 520 relevés
+  justes sur ce call avant celui-là). Ce pool est coté en WBTC, pas en SOL : une conversion ratée chez la source est plausible, pas prouvée.
+- **Ce qui change.** Quand un relevé franchit un palier, le bot demande un second avis avant d'annoncer (`Bot.confirmed_multiple`) :
+  1. Il redemande le prix aux **deux** sources en même temps (`Prices.quotes`, 80 à 200 ms mesurés). Si la plus haute dépasse la plus basse de
+     plus de `confirm_ratio` (×2), le relevé est **ignoré** : pas d'alerte, rien de noté dans la base, et une ligne du journal donne les deux prix
+     et leur source (une fois par 10 minutes et par call au plus). Le relevé suivant, 30 s après, repart de zéro. Pendant les 30 minutes
+     qui suivent un désaccord (`DOUBT_S` dans `bot.py`), une source seule ne suffit plus pour ce call : sinon une source fausse pendant des
+     heures finirait par être crue à la première panne passagère de l'autre.
+  2. Si elles sont d'accord, l'alerte part comme avant, avec le prix de DexScreener relu à l'instant. Rien de plus strict qu'avant quand tout va bien.
+  3. Si **une seule source** connaît le token (ou si l'autre ne répond pas), le prix est comparé au **relevé précédent**, 30 s avant : pas plus
+     de ×2 d'écart, l'alerte part tout de suite ; sinon (ou s'il n'y a pas de relevé précédent : premier relevé du call, redémarrage du bot) on
+     s'en tient au relevé précédent et c'est le relevé suivant qui tranche.
+  Hors franchissement de palier, rien ne change et aucune requête n'est ajoutée (environ 170 paliers annoncés en 4,5 jours : c'est peu).
+- **Mesures qui ont servi à régler le seuil (7 octobre 2026, 127 tokens suivis).** DexScreener en connaît 115, Jupiter 127. Quand les deux
+  répondent : même prix à 0,06 % près en médiane, 9 sur 10 à moins de 2,7 % d'écart, 42 % au pire (un pool de 341 $ de liquidité). Les tokens
+  connus de Jupiter seul sont surtout les tout nouveaux et ceux de « stonkfun ». D'où ×2 : très loin des écarts normaux, très en dessous d'un
+  relevé absurde.
+- **Réglage** (`pumpfun-calls-bot/config.toml`, section `[alerts]`) : `confirm_ratio = 2`. Plus petit (1.3) = plus strict, au prix de vrais
+  paliers retardés de 30 s ou manqués quand le prix bouge vite. **`0` = aucun contrôle, comme avant.** Minimum accepté : 1,1.
+- **Annuler :** `confirm_ratio = 0` puis relancer le bot ; ou « Revert » de la pull request. Rien à défaire en base (aucune colonne nouvelle).
+- **Ce qu'il faut surveiller :**
+  - Dans `data/bot.log`, les lignes `price of … not confirmed` : elles disent quelle source s'est trompée, et de combien. C'est ce qui manquait
+    pour comprendre l'incident. Les lignes `seen by one price source only` sont normales (token connu d'une seule source).
+  - Le nombre d'alertes x2 : s'il baisse nettement, le seuil est peut-être trop serré pour les tokens tout neufs.
+- **Limites connues :**
+  - Pour un token connu d'**une seule** source, le même prix faux donné à **deux relevés de suite** passe encore. Passent aussi : les deux
+    sources fausses en même temps, et une source fausse pendant que l'autre est en panne plus de 30 minutes.
+  - Un token connu d'une seule source qui fait vraiment plus de ×2 en 30 s est annoncé 30 s plus tard, ou pas du tout s'il est déjà retombé.
+    Ça change un peu « x2 = le prix a touché x2 » pour ces cas-là seulement.
+  - Un relevé faux qui ne franchit **pas** de palier (par exemple ×4,9 au lieu de ×2,1) est toujours noté dans `max_multiple` : l'erreur reste
+    sous le palier suivant, elle ne déclenche rien. Idem pour un relevé faux vers le bas, qui peut fausser `low_multiple` (baisse avant le x2).
+  - Le second avis prend jusqu'à 8 s si une source ne répond pas : les alertes suivantes du même relevé attendent.
+- **Vérifié :** 19 tests ajoutés (`ConfirmTest` dans `tests/test_bot.py`, `tests/test_prices.py`, plus le réglage dans `tests/test_config.py`),
+  dont l'incident rejoué avec ses vrais chiffres ; les deux suites passent (214 tests pour le bot des calls, 65 pour `abo-bot`). `Prices.quotes`
+  essayé sur les vraies sources (lecture seule) pour 7 tokens. Un tour complet de `check_milestones` avec les vraies sources, sur une **copie** de
+  la base et un envoi simulé : 145 calls relevés en 0,9 s, un palier rejoué confirmé par les deux sources. Sur une copie de la base, une fois la
+  ligne Titcoin corrigée, `Store.best_call` (aperçus `image.bat` / `video.bat`) redonne le vrai meilleur call (Sí, ×25,8) au lieu de Titcoin.
+- **Pas vérifié :** le vrai bot n'a pas tourné avec ce code (il tournait pendant le travail et n'a pas été relancé) : aucun message n'est parti
+  sur Telegram avec ce contrôle, et aucun relevé faux réel n'a encore été refusé par lui (seulement dans les tests).
+- **Reste à décider par zig (rien n'a été fait) :**
+  1. **Le message faux est toujours dans le channel** : la réponse « ×20 atteint » au call Titcoin du 4 octobre (vers 09:41, heure de Paris),
+     probablement avec l'image. À supprimer à la main dans Telegram, ou à corriger par un message.
+  2. **La ligne de la base est toujours fausse** (`max_multiple` 1 724 297, `milestone` 20, heure de x2 remplie) : elle compte un x2, un x5, un x10
+     et un x20 de trop dans les statistiques et sort comme « meilleur call » dans les aperçus. Correction proposée, à lancer avec l'accord de zig :
+     `UPDATE calls SET max_multiple = 1.39, milestone = 0, x2_ts = NULL WHERE callout_id = '4ad45dee-1dc2-42cf-82c1-c52e78601787';`
+     (1,39 = le vrai plus haut selon GeckoTerminal ; le call a plus de 72 h, il ne sera pas suivi de nouveau.)
+
 ## 2026-10-06 : audit des deux bots (bugs, sécurité, vitesse) et corrections
 
 - **Branche :** `zig/textes-anglais` (même branche que le passage à l'anglais). **Auteur :** zig, avec Claude.
