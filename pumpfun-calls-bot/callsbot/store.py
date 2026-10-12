@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS calls (
     checked_ts   REAL,
     x2_ts        REAL,
     low_multiple REAL,
-    odds_key     TEXT,
+    odds_feat    TEXT,
     odds_p5      REAL,
     odds_p10     REAL,
     odds_p20     REAL
@@ -136,10 +136,11 @@ class Store:
         # Base créée avant l'ajout de x2_ts (heure du premier relevé à x2 ou plus) ou de low_multiple (plus bas
         # relevé avant ce x2) : la colonne est ajoutée. Les calls déjà là gardent low_multiple vide (« non mesuré »)
         # et ne comptent pas dans la baisse moyenne : leur début n'a pas été suivi.
-        # Même chose pour les colonnes des chances de x5 / x10 / x20 (odds_*) : la case du call (odds_key, texte) et les
-        # trois chances annoncées. Les calls relayés avant n'ont pas de case : ils ne comptent pas dans l'étalonnage (odds_history).
+        # Même chose pour les colonnes des chances de x5 / x10 / x20 (odds_*) : les critères du call (odds_feat, JSON : market cap,
+        # stade, % de x2 du caller, détenteurs, liquidité) et les trois chances annoncées. Les calls relayés avant n'ont pas de critères :
+        # ils ne comptent pas dans l'étalonnage (odds_history).
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(calls)")}
-        for column, kind in (("x2_ts", "REAL"), ("low_multiple", "REAL"), ("odds_key", "TEXT"),
+        for column, kind in (("x2_ts", "REAL"), ("low_multiple", "REAL"), ("odds_feat", "TEXT"),
                              ("odds_p5", "REAL"), ("odds_p10", "REAL"), ("odds_p20", "REAL")):
             if column not in columns:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {column} {kind}")
@@ -245,25 +246,26 @@ class Store:
             query, params = query + " AND user_id = ?", params + (user_id,)
         return [row[0] for row in self.db.execute(query, params)]
 
-    def save_odds(self, callout_id: str, key: str, p5: float, p10: float, p20: float) -> None:
-        """Garde avec le call la case où il a été rangé et les trois chances annoncées (callsbot/odds.py), pour étalonner le bot plus tard."""
+    def save_odds(self, callout_id: str, feat_json: str, p5: float, p10: float, p20: float) -> None:
+        """Garde avec le call ses critères (JSON) et les trois chances annoncées (callsbot/odds.py) : le bot s'étalonne avec, plus tard."""
         self.db.execute(
-            "UPDATE calls SET odds_key = ?, odds_p5 = ?, odds_p10 = ?, odds_p20 = ? WHERE callout_id = ?",
-            (key, p5, p10, p20, callout_id),
+            "UPDATE calls SET odds_feat = ?, odds_p5 = ?, odds_p10 = ?, odds_p20 = ? WHERE callout_id = ?",
+            (feat_json, p5, p10, p20, callout_id),
         )
         self.db.commit()
 
     def odds_history(self, mature_before_ts: float) -> list[tuple[str, float]]:
         """
-        L'histoire propre du bot pour les chances : [(case, plus haut multiple atteint)] des calls relayés ayant une case,
-        créés avant mature_before_ts (assez anciens pour que leur x5 / x10 / x20 ait eu le temps d'arriver : la plupart
-        arrivent dans l'heure) et dont le prix a été relevé au moins une fois. UN SEUL call par token (le premier) :
+        L'histoire propre du bot pour les chances : [(critères JSON, plus haut multiple atteint)] des calls relayés qui ont des critères,
+        créés avant mature_before_ts (assez anciens pour que leur x5 / x10 / x20 ait eu le temps d'arriver : la plupart arrivent dans
+        l'heure) et dont le prix a été relevé au moins une fois, du plus ancien au plus récent. UN SEUL call par token (le premier) :
         un token cité par plusieurs callers ne compte pas plusieurs fois, comme dans les chiffres de départ.
         """
         rows = self.db.execute(
-            "SELECT odds_key, COALESCE(max_multiple, 0) FROM calls c WHERE status IN (?, ?) AND odds_key IS NOT NULL"
+            "SELECT odds_feat, COALESCE(max_multiple, 0) FROM calls c WHERE status IN (?, ?) AND odds_feat IS NOT NULL"
             " AND checked_ts IS NOT NULL AND created_ts < ?"
-            " AND created_ts = (SELECT MIN(created_ts) FROM calls WHERE mint = c.mint AND odds_key IS NOT NULL)",
+            " AND created_ts = (SELECT MIN(created_ts) FROM calls WHERE mint = c.mint AND odds_feat IS NOT NULL)"
+            " ORDER BY created_ts",
             (SENT, SHOWN, mature_before_ts),
         )
         return [(row[0], row[1]) for row in rows]

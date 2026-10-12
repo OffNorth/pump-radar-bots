@@ -1,90 +1,115 @@
-"""Chances de x5 / x10 / x20 d'un call (callsbot/odds.py) : calcul, stockage, étalonnage, message, réglages, envoi d'un call."""
+"""Chances de x5 / x10 / x20 d'UN call (callsbot/odds.py) : modèle, étalonnage automatique, stockage, message, réglages, envoi d'un call."""
 
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from callsbot.config import ConfigError, parse_config
+from callsbot.config import ConfigError, load_config, parse_config
 from callsbot.message import format_call
-from callsbot.odds import BINS, LEVELS, PRIOR, Odds, estimate, make_key, mcap_bin, odds_text, own_counts, stage_of
+from callsbot.odds import FEATURES, LEVELS, MU, SD, W5, W10, Model, Odds, fit_own, load_model, odds_text, own_rows, pct, predict, raw_features, stage_of
 from callsbot.pumpfun import Callout
 from callsbot.store import SENT, Store
-from tests.test_bot import GOOD, NOW, BotCase, call
+from tests.test_bot import GOOD, NOW, BotCase, FakeTokens, call
+from callsbot.tokens import TokenInfo
 
 WALLET = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"
 
 
-class PriorTest(unittest.TestCase):
-    def test_prior_counts_match_the_published_totals(self):
-        """328 tokens (331 moins 3 dont le stade était inconnu) : 51 x5, 20 x10, 7 x20, comme dans l'étude du 12/10/2026."""
-        totals = [sum(cell[i] for cell in PRIOR.values()) for i in range(4)]
-        self.assertEqual(totals, [328, 51, 20, 7])
-        for n, k5, k10, k20 in PRIOR.values():
-            self.assertTrue(n >= k5 >= k10 >= k20 >= 0)  # un x20 a forcément fait x10 puis x5
+def feats(mcap=30_000.0, courbe=1.0, pct7=70.0, holders=240, liq=10_500.0):
+    return raw_features(mcap, courbe, pct7, holders, liq)
 
 
-class CellTest(unittest.TestCase):
-    def test_mcap_bins_and_stage(self):
-        self.assertEqual([mcap_bin(m) for m in (5_000, 19_999, 20_000, 49_999, 50_000, 3e6)], ["<20K", "<20K", "20-50K", "20-50K", ">=50K", ">=50K"])
-        self.assertEqual((stage_of(False), stage_of(True), stage_of(None)), ("courbe", "migre", "?"))
-        self.assertEqual(make_key("courbe", 12_000), "courbe|<20K")
-
-
-class EstimateTest(unittest.TestCase):
-    def test_small_fresh_tokens_beat_big_migrated_ones(self):
-        small, big = estimate("courbe", 12_000), estimate("migre", 90_000)
-        self.assertGreater(small.p5, 2 * big.p5)  # ~21 % contre ~9 %
-        self.assertGreater(small.p10, 4 * big.p10)  # ~12 % contre ~2 %
-
-    def test_chances_are_ordered_and_between_0_and_1(self):
-        for stage in ("courbe", "migre", "?"):
-            for mcap in (5_000, 30_000, 80_000):
-                o = estimate(stage, mcap)
-                self.assertTrue(0 < o.p20 < o.p10 < o.p5 < 1, (stage, mcap, o))
-
-    def test_a_tiny_cell_is_not_taken_at_its_word(self):
-        """Courbe à plus de 50 K : 3 calls, aucun x5. « 0 % de chance » serait faux : le lissage la tire vers son stade."""
-        o = estimate("courbe", 80_000)
-        self.assertEqual(o.n, 3)
-        self.assertGreater(o.p5, 0.08)
-        self.assertGreater(o.p20, 0.005)
-
-    def test_unknown_stage_groups_both_stages_of_that_size(self):
-        known = estimate("courbe", 12_000)
-        unknown = estimate("?", 12_000)
-        self.assertEqual(unknown.n, 105 + 7)  # courbe + migré de moins de 20 K
-        self.assertLess(unknown.p5, known.p5 + 0.02)  # mélange : pas plus optimiste que la courbe seule
-
-    def test_the_bot_calibrates_itself_with_its_own_calls(self):
-        base = estimate("courbe", 12_000)
-        # 200 calls du bot dans cette case, aucun n'a fait x5 : les chances baissent nettement
-        own = own_counts([("courbe|<20K", 1.4)] * 200)
-        worse = estimate("courbe", 12_000, own)
-        self.assertEqual(worse.n, 305)
-        self.assertLess(worse.p5, base.p5 / 2)
-        # 200 calls dont tous ont fait x20 : elles montent
-        better = estimate("courbe", 12_000, own_counts([("courbe|<20K", 25.0)] * 200))
-        self.assertGreater(better.p5, 0.5)
-
-    def test_prior_weight_makes_figures_more_or_less_prudent(self):
-        own = own_counts([("courbe|>=50K", 6.0)] * 3)  # 3 calls de plus, tous à x5, dans une case de 3 calls sans x5
-        cautious = estimate("courbe", 80_000, own, prior_weight=200)
-        trusting = estimate("courbe", 80_000, own, prior_weight=2)
-        self.assertGreater(trusting.p5, cautious.p5)
-
-    def test_own_counts_ignores_unreadable_keys(self):
-        counts = own_counts([("n'importe quoi", 9.0), (None, 3.0), ("courbe|lune", 4.0), ("courbe|<20K", 5.0), ("?|<20K", 2.0)])
-        self.assertEqual(counts, {("courbe", "<20K"): [1, 1, 0, 0], ("?", "<20K"): [1, 0, 0, 0]})
-
-    def test_text(self):
-        text = odds_text(Odds("courbe|<20K", 105, 0.2137, 0.1204, 0.0455))
-        self.assertEqual(text, "Sur 105 calls comparables : ×5 ≈ 21 % · ×10 ≈ 12 % · ×20 ≈ 5 % (statistique, pas une promesse)")
-        # Une chance sous 0,5 % ne s'écrit jamais « 0 % » : aucun comptage ne prouve que c'est impossible
-        self.assertEqual(odds_text(Odds("migre|>=50K", 113, 0.09, 0.012, 0.002)), "Sur 113 calls comparables : ×5 ≈ 9 % · ×10 ≈ 1 % · ×20 < 1 % (statistique, pas une promesse)")
+class ModelTest(unittest.TestCase):
+    def test_constants_are_consistent(self):
+        self.assertEqual((len(FEATURES), len(MU), len(SD), len(W5), len(W10)), (5, 5, 5, 6, 6))
+        self.assertTrue(all(s > 0 for s in SD))
         self.assertEqual(LEVELS, (5.0, 10.0, 20.0))
-        self.assertEqual(len(BINS), 3)
+
+    def test_chances_are_ordered_and_never_certain_or_impossible(self):
+        for mcap in (3_000, 30_000, 300_000, 5_000_000):
+            for courbe in (0.0, 1.0, None):
+                o = predict(Model(), feats(mcap=mcap, courbe=courbe))
+                self.assertTrue(0 < o.p20 < o.p10 <= o.p5 < 1, (mcap, courbe, o))
+
+    def test_each_call_gets_its_own_figures_in_the_right_direction(self):
+        model = Model()
+        small = predict(model, feats(mcap=8_000, courbe=1.0, holders=40, liq=5_000, pct7=85))
+        big = predict(model, feats(mcap=120_000, courbe=0.0, holders=700, liq=30_000, pct7=62))
+        self.assertGreater(small.p5, 2 * big.p5)  # ~25 % contre ~8 %
+        self.assertGreater(small.p10, 2 * big.p10)
+        # un critère à la fois : plus gros = moins de chances ; courbe et caller régulier = plus
+        self.assertGreater(predict(model, feats(mcap=10_000)).p5, predict(model, feats(mcap=100_000)).p5)
+        self.assertGreater(predict(model, feats(courbe=1.0)).p5, predict(model, feats(courbe=0.0)).p5)
+        self.assertGreater(predict(model, feats(pct7=90)).p5, predict(model, feats(pct7=62)).p5)
+        self.assertGreater(predict(model, feats(holders=50)).p5, predict(model, feats(holders=900)).p5)
+
+    def test_unknown_criteria_are_neutral(self):
+        model = Model()
+        average = predict(model, feats(mcap=10 ** MU[0], courbe=MU[1], pct7=MU[2] * 100, holders=10 ** MU[3] - 1, liq=10 ** MU[4] - 1))
+        unknown = predict(model, raw_features(10 ** MU[0], None, None, None, None))
+        self.assertAlmostEqual(average.p5, unknown.p5, places=6)  # inconnu = la moyenne : ni plus haut ni plus bas
+        junk = predict(model, {"mcap": 30_000, "courbe": "oups", "pct7": object(), "holders": "x"})
+        self.assertTrue(0 < junk.p5 < 1)  # une valeur illisible ne fait pas planter
+
+    def test_x20_follows_x10_through_the_observed_share(self):
+        self.assertAlmostEqual(predict(Model(), feats()).p20 / predict(Model(), feats()).p10, (7 + 1) / (20 + 2), places=6)
+        more = predict(Model(k20=107), feats())  # 100 x20 de plus parmi les x10 : la part monte
+        self.assertGreater(more.p20, predict(Model(), feats()).p20)
+
+    def test_load_and_save_model(self):
+        model = Model(W5, W10, 25, 9, 500, 169, 1_800_000_000.0)
+        self.assertEqual(load_model(model.to_json()), model)
+        for bad in (None, "", "pas du json", "[]", "{}", json.dumps({"w5": [1], "w10": [1], "k10": 1, "k20": 1, "n": 1, "own_n": 1, "fitted_ts": 1}),
+                    json.dumps({"w5": [float("nan")] * 6, "w10": [0.0] * 6, "k10": 1, "k20": 1, "n": 1, "own_n": 0, "fitted_ts": 1})):
+            self.assertEqual(load_model(bad), Model(), bad)  # illisible : poids de départ, jamais d'erreur
+
+    def test_text_and_stage(self):
+        self.assertEqual(
+            odds_text(Odds(331, 0.2437, 0.1121, 0.0004)),
+            "Chances de ce call : ×5 ≈ 24 % · ×10 ≈ 11 % · ×20 < 1 % (estimation sur 331 calls passés, pas une promesse)",
+        )
+        self.assertEqual((pct(0.2), pct(0.0151), pct(0.0049), pct(0.005)), ("≈ 20 %", "≈ 2 %", "< 1 %", "< 1 %"))  # jamais « ≈ 0 % »
+        self.assertEqual((stage_of(False), stage_of(True), stage_of(None)), (1.0, 0.0, None))  # courbe = 1
+
+
+class FitOwnTest(unittest.TestCase):
+    def rows(self, n, good_when_big):
+        """n calls synthétiques : les gros (mcap 200 K) font x5 si good_when_big, les petits (5 K) jamais ; alternés."""
+        out = []
+        for i in range(n):
+            big = i % 2 == 0
+            out.append((feats(mcap=200_000.0 if big else 5_000.0), 6.0 if (big and good_when_big) else 1.1))
+        return out
+
+    def test_no_own_calls_keeps_the_start_model(self):
+        self.assertEqual(fit_own(Model(), [], 150.0, 1.0), Model())
+
+    def test_many_own_calls_overrule_the_start_weights(self):
+        """Le départ dit « plus gros = moins de chances ». Si les 400 calls du bot montrent l'inverse, le modèle suit le bot."""
+        start = Model()
+        fitted = fit_own(start, self.rows(400, good_when_big=True), kappa=150.0, now=5.0)
+        self.assertGreater(fitted.w5[1], 0.3)  # poids de la market cap : de négatif (départ -0,19) à franchement positif
+        self.assertGreater(predict(fitted, feats(mcap=200_000.0)).p5, predict(fitted, feats(mcap=5_000.0)).p5)
+        self.assertEqual((fitted.own_n, fitted.n, fitted.fitted_ts), (400, 331 + 400, 5.0))
+        self.assertEqual(fitted.k10, 20)  # ces x6 n'ont pas fait x10 : la part x10 -> x20 ne bouge pas
+
+    def test_x10_x20_counts_follow_the_calls(self):
+        rows = [(feats(), 25.0)] * 3 + [(feats(), 12.0)] * 2 + [(feats(), 2.0)] * 5
+        fitted = fit_own(Model(), rows, kappa=150.0, now=1.0)
+        self.assertEqual((fitted.k10, fitted.k20), (20 + 5, 7 + 3))
+
+    def test_few_own_calls_barely_move_the_start_weights(self):
+        fitted = fit_own(Model(), self.rows(10, good_when_big=True), kappa=150.0, now=5.0)
+        self.assertLess(abs(fitted.w5[1] - W5[1]), 0.1)  # 10 calls face à 150 calls fictifs : presque rien ne bouge
+        stubborn = fit_own(Model(), self.rows(400, good_when_big=True), kappa=100_000.0, now=5.0)
+        self.assertLess(abs(stubborn.w5[1] - W5[1]), 0.1)  # un poids de départ énorme garde le départ
+
+    def test_own_rows_skips_unreadable_lines(self):
+        good = json.dumps(feats())
+        self.assertEqual(len(own_rows([(good, 6.0), ("pas du json", 3.0), (None, 2.0), ("[]", 1.0), (json.dumps({"mcap": 0}), 1.0)])), 1)
 
 
 class StoreOddsTest(unittest.TestCase):
@@ -92,40 +117,40 @@ class StoreOddsTest(unittest.TestCase):
         self.store = Store(":memory:")
         self.addCleanup(self.store.close)
 
-    def add(self, callout_id, mint, created, key, multiple, status=SENT, checked=True):
+    def add(self, callout_id, mint, created, feat, multiple, status=SENT, checked=True):
         self.store.db.execute(
-            "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status, odds_key, max_multiple, checked_ts)"
+            "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status, odds_feat, max_multiple, checked_ts)"
             " VALUES (?, 'u1', 'c', 'w', ?, 'S', ?, ?, ?, ?, ?, ?)",
-            (callout_id, mint, created, created, status, key, multiple, created + 60 if checked else None),
+            (callout_id, mint, created, created, status, feat, multiple, created + 60 if checked else None),
         )
         self.store.db.commit()
 
-    def test_history_keeps_mature_tracked_calls_with_a_case(self):
-        self.add("a", "m1", 100, "courbe|<20K", 6.0)
-        self.add("b", "m2", 200, "migre|>=50K", 1.2)
-        self.add("jeune", "m3", 9_000, "courbe|<20K", 9.0)  # pas encore mûr
-        self.add("sans_case", "m4", 150, None, 9.0)  # relayé avant les chances : pas de case
-        self.add("pas_suivi", "m5", 160, "courbe|<20K", None, checked=False)  # prix jamais relevé
-        self.add("vieux", "m6", 170, "courbe|<20K", 3.0, status="trop_vieux")  # jamais relayé
-        self.assertEqual(sorted(self.store.odds_history(5_000)), [("courbe|<20K", 6.0), ("migre|>=50K", 1.2)])
+    def test_history_keeps_mature_tracked_calls_with_criteria_oldest_first(self):
+        self.add("b", "m2", 200, '{"mcap": 2}', 1.2)
+        self.add("a", "m1", 100, '{"mcap": 1}', 6.0)
+        self.add("jeune", "m3", 9_000, '{"mcap": 3}', 9.0)  # pas encore mûr
+        self.add("sans_critere", "m4", 150, None, 9.0)  # relayé avant les chances
+        self.add("pas_suivi", "m5", 160, '{"mcap": 5}', None, checked=False)  # prix jamais relevé
+        self.add("vieux", "m6", 170, '{"mcap": 6}', 3.0, status="trop_vieux")  # jamais relayé
+        self.assertEqual(self.store.odds_history(5_000), [('{"mcap": 1}', 6.0), ('{"mcap": 2}', 1.2)])
 
     def test_a_token_called_by_several_callers_counts_once(self):
-        self.add("a", "m1", 100, "courbe|<20K", 6.0)
-        self.add("b", "m1", 130, "courbe|<20K", 6.0)  # le même token, un autre caller, plus tard
-        self.assertEqual(self.store.odds_history(5_000), [("courbe|<20K", 6.0)])
+        self.add("a", "m1", 100, '{"mcap": 1}', 6.0)
+        self.add("b", "m1", 130, '{"mcap": 1}', 6.0)
+        self.assertEqual(self.store.odds_history(5_000), [('{"mcap": 1}', 6.0)])
 
     def test_save_odds_roundtrip(self):
         self.add("a", "m1", 100, None, 1.0)
-        self.store.save_odds("a", "courbe|<20K", 0.2, 0.1, 0.05)
-        row = self.store.db.execute("SELECT odds_key, odds_p5, odds_p10, odds_p20 FROM calls WHERE callout_id = 'a'").fetchone()
-        self.assertEqual(row, ("courbe|<20K", 0.2, 0.1, 0.05))
+        self.store.save_odds("a", '{"mcap": 1}', 0.2, 0.1, 0.05)
+        row = self.store.db.execute("SELECT odds_feat, odds_p5, odds_p10, odds_p20 FROM calls WHERE callout_id = 'a'").fetchone()
+        self.assertEqual(row, ('{"mcap": 1}', 0.2, 0.1, 0.05))
 
     def test_old_database_gets_the_odds_columns(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "callers.db"
             Store(path).close()
             old = sqlite3.connect(path)
-            for column in ("odds_key", "odds_p5", "odds_p10", "odds_p20"):
+            for column in ("odds_feat", "odds_p5", "odds_p10", "odds_p20"):
                 old.execute(f"ALTER TABLE calls DROP COLUMN {column}")
             old.execute(
                 "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status)"
@@ -135,9 +160,9 @@ class StoreOddsTest(unittest.TestCase):
             old.close()
             store = Store(path)
             try:
-                store.save_odds("c1", "courbe|<20K", 0.2, 0.1, 0.05)
+                store.save_odds("c1", '{"mcap": 1}', 0.2, 0.1, 0.05)
                 self.assertEqual(store.odds_history(5_000), [])  # prix jamais relevé : pas dans l'étalonnage
-                self.assertEqual(store.db.execute("SELECT odds_key FROM calls").fetchone()[0], "courbe|<20K")
+                self.assertEqual(store.db.execute("SELECT odds_feat FROM calls").fetchone()[0], '{"mcap": 1}')
             finally:
                 store.close()
 
@@ -150,39 +175,51 @@ class MessageAndConfigTest(unittest.TestCase):
         )
 
     def test_odds_line_sits_under_the_x2_lines_and_is_optional(self):
-        line = "Sur 105 calls comparables : ×5 ≈ 21 % (statistique, pas une promesse)"
+        line = "Chances de ce call : ×5 ≈ 24 % (estimation sur 331 calls passés, pas une promesse)"
         text = format_call("x", self.callout(), None, [], NOW, "réussite", "x2 vite", "baisse\nbaisse tous", line)
         self.assertIn("📉 baisse tous\n\n🎲 " + line + "\n\n<b>$TKN</b>", text)
         self.assertNotIn("🎲", format_call("x", self.callout(), None, [], NOW, "réussite", "x2 vite", "baisse"))
 
     def test_settings(self):
         cfg = parse_config({}, {})
-        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_mature_hours), (True, 20.0, 24.0))  # affichées par défaut
-        cfg = parse_config({"message": {"odds": False}, "odds": {"prior_weight": 50, "mature_hours": 48}}, {})
-        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_mature_hours), (False, 50.0, 48.0))
-        for raw in ({"message": {"odds": "oui"}}, {"odds": {"prior_weight": 0}}, {"odds": {"prior_weight": 5000}}, {"odds": {"mature_hours": 0.5}}):
+        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_mature_hours, cfg.odds_min_calls, cfg.odds_refit_hours), (True, 150.0, 24.0, 40, 6.0))
+        cfg = parse_config({"message": {"odds": False}, "odds": {"prior_weight": 50, "mature_hours": 48, "min_calls": 100, "refit_hours": 12}}, {})
+        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_mature_hours, cfg.odds_min_calls, cfg.odds_refit_hours), (False, 50.0, 48.0, 100, 12.0))
+        for raw in ({"message": {"odds": "oui"}}, {"odds": {"prior_weight": 0}}, {"odds": {"mature_hours": 0.5}}, {"odds": {"min_calls": 2}}, {"odds": {"refit_hours": 0}}):
             with self.assertRaises(ConfigError, msg=str(raw)):
                 parse_config(raw, {})
 
     def test_the_shipped_config_toml_is_valid(self):
-        from callsbot.config import load_config
         cfg = load_config()
-        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_mature_hours), (True, 20.0, 24.0))
+        self.assertEqual((cfg.odds, cfg.odds_prior_weight, cfg.odds_min_calls, cfg.odds_refit_hours), (True, 150.0, 40, 6.0))
+
+
+class RichTokens(FakeTokens):
+    """Une fiche complète : le stade, les détenteurs et la liquidité sont connus."""
+
+    async def lookup(self, mint):
+        return TokenInfo(name="Token", symbol="TKN", mcap_usd=60_000.0, price_usd=0.0012, holders=55, liquidity_usd=6_000.0, graduated=False)
 
 
 class PublishOddsTest(BotCase):
-    async def test_a_relayed_call_shows_and_keeps_its_odds(self):
+    async def test_a_relayed_call_shows_and_keeps_its_own_odds(self):
         await self.ready()
+        self.bot.tokens = RichTokens()
         self.pump.pages = [[call("nouveau", 10, mint="MintN111pump"), call("ancien", 3600)]]
         await self.bot.poll_feed()
         text = self.sender.sent[-1]
-        # FakeTokens ne donne pas le stade (graduated vide) : la case regroupe les deux stades pour une market cap de 50 K
-        self.assertIn("🎲 Sur ", text)
-        self.assertIn("calls comparables : ×5 ≈ ", text)
-        self.assertIn("(statistique, pas une promesse)", text)
-        key, p5 = self.store.db.execute("SELECT odds_key, odds_p5 FROM calls WHERE callout_id = 'nouveau'").fetchone()
-        self.assertEqual(key, "?|>=50K")
-        self.assertTrue(0 < p5 < 1)
+        self.assertIn("🎲 Chances de ce call : ×5 ≈ ", text)
+        self.assertIn("(estimation sur 331 calls passés, pas une promesse)", text)
+        feat, p5, p10, p20 = self.store.db.execute("SELECT odds_feat, odds_p5, odds_p10, odds_p20 FROM calls WHERE callout_id = 'nouveau'").fetchone()
+        # critères gardés : market cap du call (50 K), courbe, 80 % de x2 du caller (FakePump), 55 détenteurs, 6 K de liquidité
+        self.assertEqual(json.loads(feat), {"mcap": 50_000.0, "courbe": 1.0, "pct7": 80.0, "holders": 55, "liq": 6_000.0})
+        self.assertTrue(0 < p20 < p10 <= p5 < 1)
+        # même caller, mais un token migré et plus gros : d'autres chances pour CE call
+        self.bot.tokens.lookup = mock.AsyncMock(return_value=TokenInfo(name="T", symbol="T", holders=900, liquidity_usd=40_000.0, graduated=True))
+        self.pump.pages = [[call("second", 5, mint="MintS111pump"), call("nouveau", 10, mint="MintN111pump")]]
+        await self.bot.poll_feed()
+        p5_second = self.store.db.execute("SELECT odds_p5 FROM calls WHERE callout_id = 'second'").fetchone()[0]
+        self.assertLess(p5_second, p5)
 
     async def test_odds_can_be_turned_off(self):
         await self.ready()
@@ -191,32 +228,52 @@ class PublishOddsTest(BotCase):
         await self.bot.poll_feed()
         self.assertIn("Nouveau call", self.sender.sent[-1])
         self.assertNotIn("🎲", self.sender.sent[-1])
-        self.assertIsNone(self.store.db.execute("SELECT odds_key FROM calls WHERE callout_id = 'nouveau'").fetchone()[0])
+        self.assertIsNone(self.store.db.execute("SELECT odds_feat FROM calls WHERE callout_id = 'nouveau'").fetchone()[0])
 
     async def test_an_error_in_the_odds_never_blocks_a_call(self):
         await self.ready()
         self.pump.pages = [[call("nouveau", 10, mint="MintN111pump"), call("ancien", 3600)]]
-        with mock.patch("callsbot.bot.estimate", side_effect=RuntimeError("boum")):
+        with mock.patch("callsbot.bot.predict", side_effect=RuntimeError("boum")):
             await self.bot.poll_feed()
         self.assertIn("Nouveau call", self.sender.sent[-1])  # le call est parti quand même
         self.assertNotIn("🎲", self.sender.sent[-1])
         self.assertEqual(self.store.count(SENT), 1)  # relayé et noté malgré l'erreur
 
-    async def test_the_bots_own_history_moves_the_figures(self):
-        await self.ready()
-        before = self.store.db.execute("SELECT 1").fetchone()
-        for i in range(60):  # 60 calls mûrs de la même case, aucun n'a fait x5
+
+class SelfCalibrationTest(BotCase):
+    def add_history(self, n, big_hits):
+        """n calls mûrs du bot : market cap de 5 K (jamais x5) ou de 200 K (x5 si big_hits)."""
+        for i in range(n):
+            big = i % 2 == 0
+            feat = json.dumps(feats(mcap=200_000.0 if big else 5_000.0))
             self.store.db.execute(
-                "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status, odds_key, max_multiple, checked_ts)"
-                " VALUES (?, ?, 'bonCaller', 'w', ?, 'S', ?, ?, 'envoye', '?|>=50K', 1.1, ?)",
-                (f"h{i}", GOOD.user_id, f"Mint{i}", NOW - 10 * 86400, NOW - 10 * 86400, NOW - 9 * 86400),
+                "INSERT INTO calls (callout_id, user_id, caller, wallet, mint, symbol, created_ts, seen_ts, status, odds_feat, max_multiple, checked_ts)"
+                " VALUES (?, ?, 'bonCaller', 'w', ?, 'S', ?, ?, 'envoye', ?, ?, ?)",
+                (f"h{i}", GOOD.user_id, f"Mint{i}", NOW - 10 * 86400 + i, NOW - 10 * 86400, feat, 6.0 if (big and big_hits) else 1.1, NOW - 9 * 86400),
             )
         self.store.db.commit()
-        self.assertIsNotNone(before)
-        self.pump.pages = [[call("nouveau", 10, mint="MintN111pump"), call("ancien", 3600)]]
-        await self.bot.poll_feed()
-        p5 = self.store.db.execute("SELECT odds_p5 FROM calls WHERE callout_id = 'nouveau'").fetchone()[0]
-        self.assertLess(p5, estimate("?", 50_000.0).p5)  # le bot a vu 60 calls de plus sans x5 : plus prudent que le prior seul
+
+    async def test_not_enough_own_calls_keeps_the_start_model(self):
+        self.add_history(self.cfg.odds_min_calls - 1, big_hits=True)
+        self.assertFalse(await self.bot.refit_odds())
+        self.assertEqual(self.bot.odds_model, Model())
+        self.assertIsNone(self.store.get("odds_model"))
+
+    async def test_the_bot_recalibrates_itself_and_remembers_it_after_a_restart(self):
+        before = predict(self.bot.odds_model, feats(mcap=200_000.0)).p5
+        self.add_history(300, big_hits=True)
+        self.assertTrue(await self.bot.refit_odds())
+        self.assertEqual((self.bot.odds_model.own_n, self.bot.odds_model.n), (300, 631))
+        self.assertGreater(predict(self.bot.odds_model, feats(mcap=200_000.0)).p5, 2 * before)  # le bot a vu des gros qui montent : il le sait
+        # un nouveau Bot (redémarrage) reprend le modèle étalonné, pas celui de départ
+        again = self.make_bot()
+        self.assertEqual(again.odds_model, self.bot.odds_model)
+
+    async def test_a_failed_calibration_keeps_the_current_model(self):
+        self.add_history(100, big_hits=True)
+        with mock.patch("callsbot.bot.fit_own", side_effect=RuntimeError("boum")):
+            self.assertFalse(await self.bot.refit_odds())
+        self.assertEqual(self.bot.odds_model, Model())
 
 
 if __name__ == "__main__":

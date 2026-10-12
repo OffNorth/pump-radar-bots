@@ -124,13 +124,13 @@ x2_time = true
 # call qui baisse autant remontera (ceux qui n'ont jamais fait x2 ne sont pas dans ce chiffre). Tant qu'un
 # caller a moins de 3 calls mesurés, le chiffre est celui de tous les callers. false : pas de ligne.
 x2_dip = true
-# true : sous ces lignes, les chances que ce call monte à x5, x10 et x20, par exemple
-# « Sur 105 calls comparables : ×5 ≈ 21 % · ×10 ≈ 12 % · ×20 ≈ 5 % (statistique, pas une promesse) ».
-# Ce sont des taux COMPTÉS (aucun modèle) : parmi les calls de même type (stade courbe pump.fun ou migré, et market cap
-# au call < 20 K, 20 à 50 K ou ≥ 50 K), la part qui a fait x5, x10, x20. Au départ ce sont les chiffres des 8 premiers jours
-# du channel (callsbot/odds.py) ; ensuite le bot y ajoute ses propres calls relayés et s'étalonne seul (section [odds]).
+# true : sous ces lignes, les chances que CE call monte à x5, x10 et x20, par exemple
+# « Chances de ce call : ×5 ≈ 24 % · ×10 ≈ 11 % · ×20 ≈ 4 % (estimation sur 331 calls passés, pas une promesse) ».
+# Calculé pour chaque call à partir de 5 critères connus à l'envoi : market cap au call, stade (courbe pump.fun ou migré),
+# % de x2 du caller sur 7 jours, nombre de détenteurs, liquidité (régression logistique : callsbot/odds.py). Au départ les
+# poids viennent des 331 premiers tokens du channel ; ensuite le bot s'étalonne SEUL sur ses propres calls (section [odds]).
 # « ×5 » = le prix a touché 5 fois le prix du call à un moment : ce n'est PAS un gain qu'on pouvait encaisser, ni un conseil.
-# false : pas de ligne.
+# false : pas de ligne (et plus d'étalonnage).
 odds = true
 # Liens placés sous chaque call. {mint} est remplacé par l'adresse du token.
 links = [
@@ -173,11 +173,18 @@ footer = ""
 # wallet = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"
 
 [odds]
-# Lissage des chances (callsbot/odds.py) : une case avec peu de calls comparables n'est pas crue sur parole. Son taux
-# est tiré vers celui du niveau au-dessus (son stade, puis tous les calls) avec ce poids, exprimé en NOMBRE DE CALLS.
-# Plus haut = chiffres plus prudents, plus proches de la moyenne (plus lents à suivre les chiffres du bot lui-même) ;
-# plus bas = on croit davantage les cases peu fournies. Valeurs acceptées : 1 à 1000. Défaut 20.
-prior_weight = 20
-# Âge minimal (heures) d'un call relayé pour compter dans l'étalonnage du bot : la plupart des x5 arrivent dans l'heure
-# (mesuré sur 8 jours : x5 en 20 min de médiane, 81 % en moins d'une heure), 24 h laissent donc le temps. Valeurs : 1 à 720.
+# Étalonnage automatique des chances (callsbot/odds.py). Toutes les refit_hours heures, le bot reprend ses propres calls relayés,
+# regarde lesquels ont vraiment fait x5 / x10 / x20 et refait les poids du modèle. Il est gardé en base (table meta, clé odds_model) :
+# il survit à un redémarrage. Pour repartir des poids de départ : supprimer cette clé (DELETE FROM meta WHERE key = 'odds_model').
+# Poids des réglages de départ face à l'histoire du bot, en NOMBRE DE CALLS FICTIFS. Avec 150 : 150 calls propres pèsent autant que
+# le départ, 1 500 calls propres dix fois plus. Plus haut = le bot suit ses données plus lentement (plus prudent) ; plus bas = il
+# s'adapte plus vite mais se laisse plus tromper par un petit échantillon. Valeurs acceptées : 1 à 100000. Défaut 150.
+prior_weight = 150
+# Âge minimal (heures) d'un call relayé pour compter dans l'étalonnage : la plupart des x5 arrivent dans l'heure (mesuré sur 8 jours :
+# x5 en 20 min de médiane, 81 % en moins d'une heure), 24 h laissent donc le temps. Valeurs : 1 à 720.
 mature_hours = 24
+# Nombre minimal de calls propres mûrs (un par token) avant le PREMIER étalonnage : en dessous, le bot garde les poids de départ.
+# Valeurs : 5 à 100000. Défaut 40 (environ une semaine de calls).
+min_calls = 40
+# Délai entre deux étalonnages, en heures (1 à 168). Le calcul tourne dans un fil à part : il ne retarde ni les calls ni les alertes.
+refit_hours = 6

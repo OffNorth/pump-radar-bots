@@ -64,7 +64,7 @@ run.py              point d'entrée. Options : --test (envoie le call le plus r�
 callsbot/bot.py     le cœur : boucles pump_loop (flux + sélection) et milestone_loop (paliers), publication des calls
 callsbot/pumpfun.py client de l'API publique de pump.fun (flux des calls, classement, statistiques d'un caller)
 callsbot/selection.py  judge() : la règle qui dit si un caller est « bon »
-callsbot/odds.py    chances que le call monte à x5 / x10 / x20 (taux comptés par case : stade × market cap au call ; ligne 🎲 du message)
+callsbot/odds.py    chances que CE call monte à x5 / x10 / x20 (régression logistique, étalonnée seule sur l'histoire du bot ; ligne 🎲 du message)
 callsbot/store.py   mémoire SQLite (data/callers.db) : calls, callers, meta, signals, tweets
 callsbot/tokens.py  fiche du token (Jupiter puis DexScreener) : nom, mcap, liquidité, détenteurs
 callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, Jupiter en secours)
@@ -95,10 +95,11 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
    rapides (presque jamais sous le prix du call) et les x2 arrivés des heures après une chute de 65 à 82 % (chiffres dans `CHANGEMENTS.md`).
    `low_multiple` vide = « non mesuré » (call relayé avant cette colonne) : ces calls ne comptent pas, exprès.
    **Ce chiffre ne porte que sur les calls qui ont fait x2** : il ne dit pas qu'un call qui baisse autant remontera. Ne pas le présenter autrement.
-6. Dessous encore, la ligne **🎲 chances de x5 / x10 / x20** (`odds.py`, `[message] odds`) : fréquence observée des calls comparables (même stade, même tranche de market
-   cap au call), avec leur nombre. **Taux comptés, pas un modèle** : il n'y a que 20 x10 et 7 x20 dans les données de départ. Le prior (8 premiers jours du channel) est complété
-   par l'histoire propre du bot (calls mûrs, un par token) : colonnes `calls.odds_key / odds_p5 / odds_p10 / odds_p20`. **Ce n'est pas une promesse** (règle 5) ; ne pas retirer
-   « statistique, pas une promesse » ni le nombre de calls comparables. Une erreur dans ce calcul ne doit jamais bloquer un call.
+6. Dessous encore, la ligne **🎲 chances de x5 / x10 / x20 de CE call** (`odds.py`, `[message] odds`) : une régression logistique sur 5 critères connus à l'envoi (market cap au call,
+   stade, % de x2 du caller sur 7 jours, détenteurs, liquidité ; un critère inconnu est neutre). Poids de départ appris sur les 331 premiers tokens du channel, puis **le bot s'étalonne
+   seul** sur ses propres calls mûrs (`[odds] refit_hours`, modèle gardé dans `meta`, clé `odds_model`) : colonnes `calls.odds_feat / odds_p5 / odds_p10 / odds_p20`. x20 est déduit de x10 (7 cas
+   seulement). **Ce n'est pas une promesse** (règle 5) : ne pas retirer « estimation … pas une promesse » ni le nombre de calls derrière le modèle. Une erreur dans ce calcul ne doit jamais bloquer
+   un call. La capacité à départager les calls est modeste (AUC 0,63 pour x5) : ne pas la présenter comme une prédiction fiable.
 
 ### Image et vidéo des gros paliers (`[alerts] image_from`, `video`)
 À partir de `image_from` (×5), l'alerte part avec une image du call (`card.py`). Avec `video = true` (**désactivé par défaut**), elle part avec une
@@ -245,7 +246,7 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **2026-10-05** : vidéo à la place de l'image aux gros paliers, en option (`[alerts] video`, désactivée par défaut), branche `zig/video-paliers`.
 - **2026-10-05** : copie d'un call sur 3 du caller « ely » vers un salon Discord, sous le nom de zig, en option (`[discord]`, désactivée par défaut), branche `zig/discord-signaux`.
 - **2026-10-05** : baisse habituelle avant le x2 dans chaque call (`[message] x2_dip`, activée par défaut, colonne `calls.low_multiple`), branche `zig/baisse-avant-x2`.
-- **2026-10-12** : chances de x5 / x10 / x20 dans chaque call (`[message] odds`, activée par défaut), branche `valentin/score-chances`, non fusionnée.
+- **2026-10-12** : chances de x5 / x10 / x20 de chaque call, qui s'étalonnent seules (`[message] odds`, activée par défaut), branche `valentin/score-chances`, non fusionnée.
 - **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
   toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises ;

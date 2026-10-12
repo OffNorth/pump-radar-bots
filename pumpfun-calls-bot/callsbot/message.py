@@ -281,7 +281,7 @@ def format_call(
     Le message d'un nouveau call. record : la réussite du caller, affichée sous son nom.
     x2_time : le temps que mettent d'habitude ses calls à faire x2 (x2_time_text), affiché dessous.
     x2_dip : de combien ils baissent en moyenne avant ce x2 (x2_dip_text), affiché dessous.
-    odds : les chances de x5 / x10 / x20 de ce type de call (odds_text), affichées encore dessous.
+    odds : les chances de x5 / x10 / x20 de CE call (odds_text), affichées encore dessous.
     """
     profile = f"https://pump.fun/profile/{callout.wallet}"
     lines = [f'🔔 <b>Nouveau call de <a href="{esc(profile)}">{esc(caller)}</a></b>']
