@@ -22,6 +22,57 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-12 : `pumpfun-calls-bot` : chances de x5, x10 et x20 affichées dans chaque call
+
+- **Branche :** `valentin/score-chances`, posée sur `valentin/dip-par-caller` (elle-même sur les branches précédentes). **Rien n'est poussé ni fusionné** : les
+  changements sont sur le disque de Valentin, pas encore commités. Pull request à ouvrir après accord.
+- **Auteur :** Valentin, avec Claude.
+- **État :** prêt à relire, tests passés (210 pour `pumpfun-calls-bot`, 60 pour `abo-bot`). **Activé par défaut** (`[message] odds = true`) : le prochain call relayé
+  portera la ligne. **Jamais essayé avec un vrai Telegram** : la mise en forme dans le channel n'a pas été vue.
+
+### Pourquoi
+Sur les 8 premiers jours du channel (export du 12/10/2026, 331 tokens), 59 % des calls relayés ont fait x2, mais seulement 15 % x5, 6 % x10 et 2 % x20, et ces taux
+changent beaucoup selon le type de token : plus il est **petit et jeune** au moment du call, plus il a de chances de monter fort. Afficher cette fréquence dans chaque
+call aide à juger vite un call, sans rien promettre.
+
+### Ce qui change
+Sous les lignes du temps pour faire x2 et de la baisse avant le x2, une ligne de plus :
+`🎲 Sur 105 calls comparables : ×5 ≈ 21 % · ×10 ≈ 12 % · ×20 ≈ 5 % (statistique, pas une promesse)`
+
+Comment c'est calculé (`callsbot/odds.py`, aucun modèle, des taux comptés) :
+- Un call est rangé dans une **case** : son stade (courbe pump.fun ou migré, d'après la fiche du token) × sa market cap au call (< 20 K, 20 à 50 K, ≥ 50 K).
+- Pour chaque case : combien de calls comparables ont fait x5, x10, x20. **Au départ** : les chiffres des 8 premiers jours du channel (table `PRIOR`). **Ensuite** : on y ajoute
+  les calls déjà relayés par le bot (mûrs : plus de `mature_hours`, prix relevé au moins une fois, un seul call par token). Plus le bot relaie, plus ses propres chiffres pèsent :
+  il s'étalonne tout seul.
+- **Lissage** : une case avec peu de calls (par exemple 3 calls, aucun x5) n'est pas crue sur parole : son taux est tiré vers celui de son stade, puis vers le taux global
+  (`[odds] prior_weight`, en nombre de calls).
+- Fiche du token trop lente (stade inconnu) : la case regroupe les deux stades pour cette market cap. Market cap au call inconnue : pas de ligne.
+- Chaque call garde sa case et les trois chances annoncées (colonnes `odds_key`, `odds_p5`, `odds_p10`, `odds_p20` de la table `calls`, ajoutées toutes seules aux bases
+  existantes). Le résultat réel est déjà là (`max_multiple`) : on pourra comparer chances annoncées et résultats.
+
+Ce qu'on a trouvé dans les 331 tokens (même sens dans les deux moitiés de la période) : x5 → 20 % pour la courbe contre 11 % pour les migrés ; 38 % sous 10 K de market cap
+contre 9 % au-dessus de 50 K ; 26 % sous 100 détenteurs contre 10 % au-dessus de 300. Ces critères sont liés entre eux (petit = jeune = peu de détenteurs = courbe) :
+on ne sait pas lequel compte vraiment.
+
+### Comment l'activer, l'annuler, le régler
+- **Éteindre :** `[message] odds = false` dans `config.toml`, puis relancer le bot (plus de ligne, plus rien d'enregistré). Les colonnes ajoutées restent, sans effet.
+- **Prudence des chiffres :** `[odds] prior_weight` (1 à 1000, défaut 20) : plus haut = chiffres plus proches de la moyenne.
+- **Âge d'un call pour compter dans l'étalonnage :** `[odds] mature_hours` (1 à 720, défaut 24 ; la plupart des x5 arrivent dans l'heure).
+- **Tout annuler :** sur GitHub, **Revert** de la pull request. Les colonnes `odds_*` de `callers.db` peuvent rester.
+
+### Ce qu'il faut savoir et surveiller
+- **Ce n'est pas une promesse ni un conseil.** « ×5 » = le prix a touché 5 fois son prix au call à un moment (prix DexScreener relevé toutes les 30 s), pas un gain encaissable.
+  Le texte du call le dit. Règle 5 de `CLAUDE.md` : chaque chiffre est un comptage, avec le nombre de calls comparables affiché.
+- **Données de départ minces** : un seul channel, des callers déjà sélectionnés, 8 jours. x20 = 7 cas seulement, x10 = 20 cas : leurs pourcentages sont très incertains (le nombre
+  de calls comparables affiché sert à le voir). Les chiffres affichés dans les premiers jours sont ceux du prior ; ils bougent quand l'historique propre du bot grossit.
+- **Une erreur dans ce calcul ne bloque jamais un call** : la ligne est omise et l'erreur va dans le journal (`Chances de x5 / x10 / x20 non calculées pour …`).
+- **À mesurer dans quelques semaines** : comparer les chances annoncées (`odds_p5`) au taux réel de x5 par case (`SELECT odds_key, AVG(odds_p5), AVG(max_multiple >= 5) FROM calls
+  WHERE odds_key IS NOT NULL GROUP BY odds_key`). Si l'écart est grand, relever `prior_weight` ou refaire le tableau `PRIOR`.
+- **Non vérifié** : l'affichage réel dans Telegram ; la tenue des chiffres au-delà des 8 jours de départ ; le nombre de détenteurs et la liquidité (qui séparent aussi bien les
+  tokens) ne sont pas utilisés (trop liés à la market cap pour ajouter de la précision avec si peu de x10 / x20).
+
+---
+
 ## 2026-10-05 : `pumpfun-calls-bot` : baisse habituelle avant le x2, affichée dans chaque call
 
 - **Branche :** `zig/baisse-avant-x2`, posée sur `zig/discord-signaux` (elle-même sur `zig/video-paliers`). Pull request à ouvrir :

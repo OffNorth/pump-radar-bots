@@ -161,6 +161,12 @@ class Config:
     x2_time: bool = True
     # Dessous : de combien ses calls relayés baissent d'habitude sous le prix du call avant leur x2
     x2_dip: bool = True
+    # Dessous encore : les chances que ce call monte à x5, x10, x20 (callsbot/odds.py)
+    odds: bool = True
+    # Poids du taux voisin dans le lissage des chances, en nombre de calls (voir [odds] dans config.toml)
+    odds_prior_weight: float = 20.0
+    # Âge minimal, en heures, d'un call relayé pour entrer dans l'étalonnage des chances (voir [odds] dans config.toml)
+    odds_mature_hours: float = 24.0
     links: list[Link] = field(default_factory=lambda: [Link(*pair) for pair in DEFAULT_LINKS])
     telegram_token: str = ""
     telegram_chat_id: str = ""
@@ -360,6 +366,9 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         link_preview=_flag(message, "link_preview", False, "message"),
         x2_time=_flag(message, "x2_time", True, "message"),
         x2_dip=_flag(message, "x2_dip", True, "message"),
+        odds=_flag(message, "odds", True, "message"),
+        odds_prior_weight=_number(raw.get("odds") or {}, "prior_weight", 20.0, 1.0, "odds", 1000.0),
+        odds_mature_hours=_number(raw.get("odds") or {}, "mature_hours", 24.0, 1.0, "odds", 720.0),
         links=links,
         telegram_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),

@@ -24,6 +24,7 @@ from collections import deque
 from .config import Config
 from .discord import DiscordError
 from .message import format_call, format_change, format_milestone, format_selection, x2_dip_text, x2_time_text
+from .odds import estimate, odds_text, own_counts, stage_of
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
 from .store import ADDED, LEFT_RANKING, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
@@ -196,9 +197,26 @@ class Bot:
             x2_time = x2_time_text(self.store.x2_delays(callout.user_id), self.store.x2_delays())
         if self.cfg.x2_dip:
             x2_dip = x2_dip_text(self.store.x2_dips(callout.user_id), self.store.x2_dips())
-        text = format_call(caller, callout, token, self.cfg.links, self.now(), record, x2_time, x2_dip)
+        odds = self.call_odds(callout, token)
+        text = format_call(caller, callout, token, self.cfg.links, self.now(), record, x2_time, x2_dip, odds_text(odds) if odds else "")
         message_id = await self.sender.send(text)
         self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
+        if odds:
+            self.store.save_odds(callout.id, odds.key, odds.p5, odds.p10, odds.p20)
+
+    def call_odds(self, callout: Callout, token):
+        """
+        Les chances de x5 / x10 / x20 de ce call (callsbot/odds.py), ou None : option éteinte, market cap au call inconnue,
+        ou erreur. Une erreur ici ne doit JAMAIS retarder ni empêcher l'envoi d'un call : la ligne est simplement omise.
+        """
+        if not self.cfg.odds or not callout.mcap_usd:
+            return None
+        try:
+            history = self.store.odds_history(self.clock() - self.cfg.odds_mature_hours * 3600)
+            return estimate(stage_of(getattr(token, "graduated", None)), callout.mcap_usd, own_counts(history), self.cfg.odds_prior_weight)
+        except Exception as e:  # noqa: BLE001
+            self._warn(f"Chances de x5 / x10 / x20 non calculées pour {callout.mint} : {e}")
+            return None
 
     async def copy_to_discord(self, callout: Callout, caller: str, token):
         """
