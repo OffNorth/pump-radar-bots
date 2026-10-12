@@ -22,6 +22,10 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.alerts.image_from, 5.0)
         self.assertFalse(cfg.alerts.video)  # la vidéo des gros paliers est un choix : image par défaut
         self.assertTrue(parse_config({"alerts": {"video": True}}, {}).alerts.video)
+        # Second avis avant d'annoncer un palier : activé par défaut (×2 d'écart au plus entre les deux sources de prix)
+        self.assertEqual(cfg.alerts.confirm_ratio, 2.0)
+        self.assertEqual(parse_config({"alerts": {"confirm_ratio": 0}}, {}).alerts.confirm_ratio, 0.0)  # 0 : aucun contrôle
+        self.assertEqual(parse_config({"alerts": {"confirm_ratio": 1.3}}, {}).alerts.confirm_ratio, 1.3)
         self.assertTrue(cfg.x2_dip)  # la baisse moyenne avant le x2 est affichée par défaut, comme le temps pour faire x2
         self.assertFalse(parse_config({"message": {"x2_dip": False}}, {}).x2_dip)
         self.assertEqual(cfg.interval_s, 7.5)
@@ -102,6 +106,11 @@ class ConfigTest(unittest.TestCase):
             {"alerts": {"image_from": -1}},
             {"alerts": {"image_from": "x5"}},
             {"alerts": {"video": "oui"}},
+            {"alerts": {"confirm_ratio": 1}},  # refuserait tous les paliers : deux sources ne donnent jamais le même prix
+            {"alerts": {"confirm_ratio": 0.5}},
+            {"alerts": {"confirm_ratio": -2}},
+            {"alerts": {"confirm_ratio": "x2"}},
+            {"alerts": {"confirm_ratio": True}},
             {"extension": {"authors": "elonmusk"}},
             {"extension": {"replies": "oui"}},
             {"extension": {"authors": ["@"]}},

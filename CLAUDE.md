@@ -68,7 +68,7 @@ callsbot/holders.py quels callers suivis détiennent un token : adresse du compt
 callsbot/selection.py  judge() : la règle qui dit si un caller est « bon »
 callsbot/store.py   mémoire SQLite (data/callers.db) : calls, callers, meta, signals, tweets
 callsbot/tokens.py  fiche du token (Jupiter puis DexScreener) : nom, mcap, liquidité, détenteurs
-callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, Jupiter en secours)
+callsbot/prices.py  prix actuels pour les paliers (DexScreener par lots de 30, Jupiter en secours) ; quotes() : le prix d'un token selon chaque source
 callsbot/market.py + card.py  bougies GeckoTerminal et image envoyée aux gros paliers (Pillow)
 callsbot/video.py   la même image en vidéo de 7 s (option [alerts] video) : déroulé et fabrication du MP4 avec ffmpeg
 callsbot/inbox.py   petit serveur local (127.0.0.1:8790) qui reçoit ce que lit l'extension Chrome
@@ -86,6 +86,10 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
    `lookup_timeout_s` : passé ce délai le call part sans fiche), puis envoie **dans l'ordre** des calls.
 3. Chaque call envoyé est noté (jamais deux fois, même après redémarrage) et suivi pendant `track_hours` : `milestone_loop` relève les
    prix toutes les `check_s` s et envoie une alerte en réponse au message quand un palier est franchi (un palier sauté n'est pas rattrapé).
+   **Un palier n'est annoncé qu'après un second avis** (`Bot.confirmed_multiple`, `[alerts] confirm_ratio`, 2 par défaut) : le prix est redemandé aux
+   deux sources (`Prices.quotes` : DexScreener et Jupiter) et la plus haute ne doit pas dépasser la plus basse de plus de ×2 ; sinon le relevé est
+   ignoré (ni alerte, ni note en base) et le journal donne les deux prix. Token connu d'une seule source : même limite par rapport au relevé précédent
+   (30 s avant), sinon le relevé suivant tranche. Ne pas retirer ce contrôle : sans lui, un seul relevé faux part dans le channel (règle 5).
 4. Le message d'un call porte, sous le nom du caller, le **temps habituel pour faire x2** (`x2_time_text` : médiane des calls relayés montés à x2,
    colonne `calls.x2_ts` ; celle de tous les callers tant que ce caller en a moins de 3). C'est une médiane **exprès** : la moyenne est tirée par quelques
    x2 tardifs (98 min contre 8 min mesurés). Ne pas la remplacer par la moyenne sans en parler.
@@ -217,6 +221,11 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   page du site ne le réveillent pas. **La part du temps en régime rapide n'est pas connue** (le journal du bot la donne
   chaque heure). Le RPC public Solana répond en 30 ms à la requête groupée (11 wallets, 3 tokens).
 - **Prix des paliers** : DexScreener se rafraîchit toutes les 30 s, donc relever plus vite (`check_s` < 30) ne sert à rien.
+- **Les sources de prix peuvent donner un prix faux.** Le 4 octobre 2026, un seul relevé a donné 1 697 $ pour un token à 0,0008 $ (Titcoin, pool coté en
+  WBTC) : alerte ×20 partie à tort, alors que les bougies GeckoTerminal montrent ×1,39 au plus haut en 72 h. La source fautive n'a pas pu être
+  identifiée (le journal ne gardait ni la source ni le prix ; il les garde maintenant en cas de désaccord). Mesuré le 7 octobre 2026 sur les tokens
+  suivis : DexScreener en connaît 9 sur 10, Jupiter tous ; quand les deux répondent, même prix à 0,06 % près en médiane, 90 % sous 2,7 % d'écart,
+  42 % au pire (pool de 341 $) ; les deux répondent en 80 à 200 ms. Les tokens tout neufs ne sont souvent connus que de Jupiter.
 - **GeckoTerminal** (images) bloque au-delà de ~6 requêtes en 10 s : les requêtes sont espacées (`PAUSE_S`).
 - **Vidéo des gros paliers** (mesuré le 5 octobre 2026, PC de zig, bot en marche) : 5 à 7 s de fabrication en plus de l'image (71 images dessinées,
   0,06 s chacune), fichier de 250 à 300 Ko. Pendant ce temps le relais des calls continue (le dessin tourne à part), mais les alertes de paliers
@@ -273,6 +282,8 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   la baisse avant le x2 est une médiane (pas la moyenne), comptée depuis le prix du call, et les calls relayés avant sa mise en place n'y entrent pas.
 - **2026-10-06** : tous les textes visibles des deux bots passent en anglais (branche `zig/textes-anglais`) ; commentaires, `config.toml` et docs restent en français. Les commandes d'administration ont des noms anglais, les anciens noms français restent acceptés.
 - **2026-10-06** : audit des deux bots, voir `CHANGEMENTS.md`. À retenir : un message que Telegram refuse (`SendError.rejected`) est sauté, pas réessayé ; le serveur de l'extension vérifie aussi l'en-tête `Host` ; la ronde d'`abo-bot` relit chaque membre avant de le sortir.
+- **2026-10-07** : second avis avant d'annoncer un palier (`[alerts] confirm_ratio`, activé par défaut), après une fausse alerte ×20 partie le 4 octobre
+  sur un relevé de prix faux, branche `zig/garde-fou-prix`. Limite connue : une source seule qui donne le même prix faux à deux relevés de suite passe encore.
 - **2026-10-10** : canal direct de pump.fun (`[live]`, branche `zig/flux-direct`), après la demande de zig d'un relevé toutes les 1 à 2 s
   (impossible en baissant l'intervalle). Le canal existe et a été mesuré à 1,1 s, mais **son rythme change** (15 s une heure plus tard) :
   le bot ne s'y fie que lorsqu'il est rapide. Aucun call réel n'est encore passé par ce chemin. À décider avec le journal : le garder ou non.

@@ -7,6 +7,7 @@ from callsbot.bot import AWAIT_MAX_S, LIVE_STATS_GAP_S, SAFE_INTERVAL_S, Bot
 from callsbot.config import Account, Alerts, Config, Live, Selection
 from callsbot.holders import HoldersError
 from callsbot.live import HeadRow
+from callsbot.prices import Quote
 from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun, RateLimited
 from callsbot.store import REJECTED, SENT, SHOWN, TOO_OLD, Store
 from callsbot.telegram import SendError
@@ -71,11 +72,21 @@ class FakeTokens:
 
 
 class FakePrices:
+    """values : les prix de DexScreener. jupiter : ceux de Jupiter (None : les mêmes ; {} : il ne connaît aucun token)."""
+
     def __init__(self):
         self.values: dict[str, float] = {}
+        self.jupiter: dict[str, float] | None = None
+        self.asked: list[str] = []  # tokens dont le prix a été redemandé aux deux sources
 
     async def usd(self, mints):
-        return {m: self.values[m] for m in mints if m in self.values}
+        jupiter = self.values if self.jupiter is None else self.jupiter
+        return {m: self.values.get(m) or jupiter[m] for m in mints if m in self.values or m in jupiter}
+
+    async def quotes(self, mint):
+        self.asked.append(mint)
+        sources = (("DexScreener", self.values), ("Jupiter", self.values if self.jupiter is None else self.jupiter))
+        return [Quote(source, prices[mint]) for source, prices in sources if mint in prices]
 
 
 class FakeSender:
@@ -1022,6 +1033,194 @@ class LiveTest(BotCase):
         self.assertFalse(bot.live_on())
         await bot.on_head(NOW, [announced("nouveau", 1.0)])
         self.assertEqual(bot.awaited, {})
+
+
+class ConfirmTest(BotCase):
+    """Second avis avant d'annoncer un palier ([alerts] confirm_ratio) : un relevé faux ne part pas dans le channel."""
+
+    relayed = MilestoneTest.relayed
+
+    def row(self):
+        return self.store.db.execute(
+            "SELECT milestone, max_multiple, x2_ts, low_multiple FROM calls WHERE callout_id = 'nouveau'"
+        ).fetchone()
+
+    async def test_absurd_price_from_one_source_is_neither_announced_nor_kept(self):
+        # L'incident du 4 octobre 2026 : un relevé à 1 697 $ pour un token à 0,0008 $ (×1 724 297 le prix du call)
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 1697.58}
+        self.prices.jupiter = {"MintA111pump": 0.00084}
+        with self.assertLogs("bot", level="WARNING") as logs:
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual(self.row(), (0, None, None, 1.0))  # ni palier, ni plus haut, ni heure de x2
+        self.assertIsNone(self.store.best_call())  # le « meilleur call » des aperçus ne peut plus être ce relevé
+        # Le journal donne les deux prix et leur source : on sait laquelle s'est trompée
+        self.assertIn("DexScreener says $1697.58", logs.output[0])
+        self.assertIn("Jupiter says $0.00084", logs.output[0])
+        # Tant que le désaccord dure : toujours rien, et pas une ligne de journal à chaque relevé
+        with self.assertNoLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        # La source revient à la réalité : le call est suivi normalement, sous x2
+        self.prices.values = {"MintA111pump": 0.00083}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual([round(v, 2) for v in self.row()[:2]], [0, 0.83])
+
+    async def test_absurd_price_is_refused_whichever_source_gives_it(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0021}
+        self.prices.jupiter = {"MintA111pump": 0.0000021}  # c'est Jupiter qui se trompe, vers le bas
+        with self.assertLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+
+    async def test_after_a_disagreement_one_source_alone_is_not_enough(self):
+        # Une source se trompe pendant des heures, l'autre a une panne passagère : la première n'est pas crue pour autant
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 1697.58}
+        self.prices.jupiter = {"MintA111pump": 0.00084}
+        with self.assertLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.prices.jupiter = {}  # Jupiter ne répond plus
+        for _ in range(3):
+            self.now += 30
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual(self.row(), (0, None, None, 1.0))
+        # Les deux sources répondent de nouveau et sont d'accord : le doute est levé, le call est suivi normalement
+        self.prices.values, self.prices.jupiter = {"MintA111pump": 0.0021}, None
+        self.now += 30
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×2 reached", self.sender.sent[0])
+
+    async def test_sources_that_agree_announce_at_once_with_the_usual_source_price(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0026}
+        self.prices.jupiter = {"MintA111pump": 0.0018}  # ×1,44 d'écart : sous la limite de ×2
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×2 reached", self.sender.sent[0])
+        self.assertIn("(×2.60)", self.sender.sent[0])  # le prix annoncé reste celui de DexScreener, comme avant
+        self.assertEqual(self.prices.asked, ["MintA111pump"])
+
+    async def test_second_opinion_is_asked_only_when_a_milestone_is_crossed(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0019}
+        await self.bot.check_milestones()
+        self.assertEqual(self.prices.asked, [])  # sous x2 : aucune requête en plus
+        self.prices.values = {"MintA111pump": 0.0021}
+        await self.bot.check_milestones()
+        self.prices.values = {"MintA111pump": 0.0030}  # déjà annoncé à x2, pas encore x5
+        await self.bot.check_milestones()
+        self.assertEqual(self.prices.asked, ["MintA111pump"])
+
+    async def test_tighter_ratio_refuses_a_smaller_gap(self):
+        self.cfg.alerts.confirm_ratio = 1.2
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0026}
+        self.prices.jupiter = {"MintA111pump": 0.0018}
+        with self.assertLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.prices.jupiter = {"MintA111pump": 0.0024}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+
+    async def test_no_check_when_disabled(self):
+        self.cfg.alerts.confirm_ratio = 0
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 1697.58}
+        self.prices.jupiter = {"MintA111pump": 0.00084}
+        self.assertEqual(await self.bot.check_milestones(), 1)  # comme avant le garde-fou : un seul relevé suffit
+        self.assertEqual(self.prices.asked, [])
+
+    async def test_single_source_close_to_the_previous_reading_is_announced_at_once(self):
+        await self.relayed()
+        self.prices.jupiter = {}  # Jupiter ne connaît pas ce token : rien à comparer, sauf le relevé précédent
+        self.prices.values = {"MintA111pump": 0.0015}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.prices.values = {"MintA111pump": 0.0026}  # ×1,73 en un relevé : sous la limite de ×2
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("(×2.60)", self.sender.sent[0])
+
+    async def test_single_source_without_previous_reading_waits_for_the_next_one(self):
+        await self.relayed()
+        self.prices.jupiter = {}
+        self.prices.values = {"MintA111pump": 0.0026}  # premier relevé du call, déjà au-dessus de x2
+        with self.assertLogs("bot", level="INFO") as logs:
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertIn("waiting for the next reading", logs.output[0])
+        self.assertEqual(self.row(), (0, None, None, 1.0))
+        self.prices.values = {"MintA111pump": 0.0022}  # encore au-dessus de x2 au relevé suivant
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("(×2.20)", self.sender.sent[0])
+
+    async def test_single_source_absurd_jump_gone_at_the_next_reading_is_not_announced(self):
+        await self.relayed()
+        self.prices.jupiter = {}
+        self.prices.values = {"MintA111pump": 0.00084}
+        await self.bot.check_milestones()
+        self.prices.values = {"MintA111pump": 1697.58}  # relevé faux d'une source seule
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual([round(v, 2) for v in self.row()[:2]], [0, 0.84])  # on s'en tient au relevé précédent
+        self.prices.values = {"MintA111pump": 0.00083}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual((self.row()[0], self.row()[2]), (0, None))
+
+    async def test_single_source_real_jump_is_announced_one_reading_later(self):
+        await self.relayed()
+        self.prices.jupiter = {}
+        self.prices.values = {"MintA111pump": 0.0010}
+        await self.bot.check_milestones()
+        self.prices.values = {"MintA111pump": 0.0055}  # ×5,5 en 30 s : possible, mais à confirmer
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.prices.values = {"MintA111pump": 0.0052}  # toujours là au relevé suivant
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×5 reached", self.sender.sent[0])
+        self.assertIn("(×5.20)", self.sender.sent[0])
+
+    async def test_single_source_absurd_reading_announces_only_what_the_previous_reading_showed(self):
+        await self.relayed()
+        self.prices.jupiter = {}
+        self.prices.values = {"MintA111pump": 0.0021}
+        self.assertEqual(await self.bot.check_milestones(), 0)  # premier relevé : en attente
+        self.prices.values = {"MintA111pump": 1697.58}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×2 reached", self.sender.sent[0])  # pas ×20
+        self.assertIn("(×2.10)", self.sender.sent[0])
+        self.assertEqual([round(v, 2) for v in self.row()[:2]], [2, 2.1])
+
+    async def test_single_source_failed_alert_is_retried_at_the_next_reading(self):
+        await self.relayed()
+        self.prices.jupiter = {}
+        self.prices.values = {"MintA111pump": 0.0021}
+        await self.bot.check_milestones()
+        self.sender.error = SendError("Telegram injoignable")
+        with self.assertLogs("bot", level="WARNING"):
+            self.assertEqual(await self.bot.check_milestones(), 0)
+        self.sender.error = None
+        self.assertEqual(await self.bot.check_milestones(), 1)
+
+    async def test_only_jupiter_knows_the_token(self):
+        await self.relayed()
+        self.prices.values = {}
+        self.prices.jupiter = {"MintA111pump": 0.0030}
+        self.assertEqual(await self.bot.check_milestones(), 0)
+        self.prices.jupiter = {"MintA111pump": 0.0055}
+        self.assertEqual(await self.bot.check_milestones(), 1)
+        self.assertIn("×5 reached", self.sender.sent[0])
+
+    async def test_one_source_down_falls_back_on_the_previous_reading(self):
+        await self.relayed()
+        self.prices.values = {"MintA111pump": 0.0015}
+        await self.bot.check_milestones()
+        self.prices.values = {"MintA111pump": 0.0021}
+
+        async def nothing(mint):
+            return []  # les deux sources en panne au moment du second avis
+
+        self.prices.quotes = nothing
+        self.assertEqual(await self.bot.check_milestones(), 1)  # ×1,4 depuis le relevé précédent : annoncé
+        self.assertIn("(×2.10)", self.sender.sent[0])
 
 
 if __name__ == "__main__":

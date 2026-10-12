@@ -27,6 +27,10 @@ MIN_INTERVAL_S = 7.5
 
 WINDOWS = {"daily": "24 hours", "weekly": "7 days", "monthly": "30 days"}
 MAX_TOP = 200  # taille maximale d'une page du classement
+# Plus petit [alerts] confirm_ratio accepté. Mesuré le 7 octobre 2026 sur les 115 tokens suivis connus de DexScreener
+# et de Jupiter : même prix à 0,06 % près en médiane, mais 1 sur 10 s'écarte de plus de 2,7 % et le pire de 42 %
+# (pool de 341 $). Plus serré que 1,1, trop de vrais paliers seraient refusés.
+MIN_CONFIRM_RATIO = 1.1
 
 # Les formats de Terminal (trade.padre.gg) et d'Axiom sont ceux qu'utilise J7Tracker lui-même
 DEFAULT_LINKS = [
@@ -101,6 +105,11 @@ class Alerts:
     # À la place de l'image, une vidéo de 7 secondes où le graphique se trace du call au palier.
     # Demande ffmpeg (paquet imageio-ffmpeg) et retarde l'alerte de 5 à 7 secondes.
     video: bool = False
+    # Second avis avant d'annoncer un palier : le prix est redemandé aux deux sources (DexScreener, Jupiter),
+    # et le palier n'est annoncé que si la plus haute ne dépasse pas la plus basse de plus de ce rapport.
+    # Token connu d'une seule source : même limite, par rapport au relevé précédent (Bot.confirmed_multiple).
+    # 0 : aucun contrôle (un seul relevé d'une seule source suffit, comme avant le 7 octobre 2026).
+    confirm_ratio: float = 2.0
 
 
 @dataclass
@@ -285,12 +294,19 @@ def _alerts(table: dict) -> Alerts:
         isinstance(m, bool) or not isinstance(m, (int, float)) or m <= 1 for m in multiples
     ):
         raise ConfigError("[alerts] multiples must be a list of numbers greater than 1, for example [2, 5, 10, 20]")
+    # Un rapport de 1 ou moins refuserait tous les paliers : deux sources ne donnent jamais exactement le même prix
+    confirm_ratio = _number(table, "confirm_ratio", 2.0, 0.0, "alerts")
+    if 0 < confirm_ratio < MIN_CONFIRM_RATIO:
+        raise ConfigError(
+            f"[alerts] confirm_ratio must be 0 (no check) or at least {MIN_CONFIRM_RATIO:g}, for example 2"
+        )
     return Alerts(
         multiples=sorted({float(m) for m in multiples}),
         track_hours=_number(table, "track_hours", 72.0, 1.0, "alerts"),
         check_s=_number(table, "check_s", 30.0, 30.0, "alerts"),
         image_from=_number(table, "image_from", 5.0, 0.0, "alerts"),
         video=_flag(table, "video", False, "alerts"),
+        confirm_ratio=confirm_ratio,
     )
 
 

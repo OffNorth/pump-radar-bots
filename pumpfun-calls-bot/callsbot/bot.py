@@ -54,6 +54,10 @@ AWAIT_MAX_S = 30.0
 LIVE_STATS_GAP_S = 30.0
 # Identifiants de calls du canal direct gardés en mémoire, pour ne pas vérifier deux fois le même
 HEAD_SEEN_MAX = 2000
+# Après un désaccord entre les deux sources de prix sur un call, durée (en secondes) pendant laquelle une seule
+# source ne suffit plus à confirmer un palier de ce call. Sans ça, une source qui se trompe pendant des heures
+# finirait par être crue à la première panne passagère de l'autre (un call est relevé 8 640 fois en 72 h).
+DOUBT_S = 1800.0
 
 
 class Bot:
@@ -98,6 +102,13 @@ class Bot:
         self._feed_streak = 99
         self._feed_busy = False  # le dernier relevé a dû lire plusieurs pages
         self._last_problem = ("", 0.0)
+        # Multiple relevé au relevé précédent (30 s avant), par call : le point de comparaison d'un palier
+        # que seule une source de prix voit (voir confirmed_multiple)
+        self._last: dict[str, float] = {}
+        # Par call : heure du dernier désaccord entre les deux sources de prix (voir DOUBT_S), et heure de la
+        # dernière ligne de journal à ce sujet (pas une ligne toutes les 30 s tant que le désaccord dure)
+        self._doubted: dict[str, float] = {}
+        self._doubt_logged: dict[str, float] = {}
         self.reload_good()
 
     # --- utilitaires -------------------------------------------------------------------
@@ -441,11 +452,65 @@ class Bot:
                     self._warn(f"Image for the ×{reached:g} alert on {call.mint} not sent: {e}")
         await self.sender.send(text, reply_to=call.message_id)
 
+    async def confirmed_multiple(self, call: TrackedCall, multiple: float, previous: float | None) -> float | None:
+        """
+        Second avis sur un relevé qui franchit un palier : le multiple à retenir, ou None si le relevé n'est
+        pas confirmé (rien n'est alors annoncé ni noté). previous : le multiple du relevé précédent, s'il y en a un.
+
+        Pourquoi : le 4 octobre 2026, UN relevé d'UNE source a donné ×1 724 297 pour un token resté sous ×1,4,
+        et l'alerte ×20 est partie. Un palier annoncé à tort est une fausse information dans le channel.
+
+        La règle : un palier n'est annoncé que sur un prix proche d'un autre prix, à [alerts] confirm_ratio près (×2).
+        - Les deux sources connaissent le token : l'autre prix est celui de l'autre source, au même instant.
+          D'accord : on retient le prix de la source habituelle, relu à l'instant (rien de plus strict qu'avant
+          quand tout va bien). Pas d'accord : le relevé est ignoré et le journal donne les deux prix, pour
+          savoir laquelle s'est trompée. Pendant DOUBT_S ensuite, une source seule ne suffit plus pour ce call.
+        - Une seule source le connaît (1 token suivi sur 10, souvent les tout nouveaux ; mesuré le 7 octobre
+          2026) ou l'autre ne répond pas : l'autre prix est celui du relevé précédent, 30 s avant. Proche :
+          annoncé tout de suite. Bond de plus de ×2 en un relevé, ou pas de relevé précédent : on s'en tient au
+          relevé précédent, et c'est le relevé suivant qui tranche (30 s de retard sur un vrai bond).
+        """
+        ratio = self.cfg.alerts.confirm_ratio
+        if not ratio:
+            return multiple
+        quotes = await self.prices.quotes(call.mint)
+        if len(quotes) >= 2:
+            low, high = min(quotes, key=lambda q: q.usd), max(quotes, key=lambda q: q.usd)
+            if high.usd > low.usd * ratio:
+                self._doubted[call.callout_id] = self.clock()
+                if self.clock() - self._doubt_logged.get(call.callout_id, 0.0) >= REMINDER_EVERY_S:
+                    self._doubt_logged[call.callout_id] = self.clock()
+                    log.warning(
+                        "%s: price of %s not confirmed, milestone not announced: %s says $%.6g (×%.2f), %s says $%.6g"
+                        " (×%.2f), more than ×%g apart",
+                        call.caller, call.mint, high.source, high.usd, high.usd / call.price_usd,
+                        low.source, low.usd, low.usd / call.price_usd, ratio,
+                    )
+                return None
+            self._doubted.pop(call.callout_id, None)
+            return quotes[0].usd / call.price_usd
+        if self.clock() - self._doubted.get(call.callout_id, -DOUBT_S) < DOUBT_S:
+            return None  # les deux sources se contredisaient il y a peu sur ce call : une seule ne suffit pas
+        current = quotes[0].usd / call.price_usd if quotes else multiple
+        self._last[call.callout_id] = current
+        if previous is not None and current <= previous * ratio:
+            return current
+        log.info(
+            "%s: ×%.2f on %s seen by one price source only (previous reading: %s), waiting for the next reading",
+            call.caller, current, call.mint, "none" if previous is None else f"×{previous:.2f}",
+        )
+        return previous
+
     async def check_milestones(self) -> int:
         """Compare le prix des calls relayés à leur prix au call. Renvoie le nombre d'alertes envoyées."""
         multiples = self.cfg.alerts.multiples
         now = self.now()
         calls = self.store.tracked_calls(now - self.cfg.alerts.track_hours * 3600, multiples[-1])
+        # Ce qui est gardé en mémoire par call ne sert que tant que le call est suivi
+        tracked = {call.callout_id for call in calls}
+        self._last = {key: value for key, value in self._last.items() if key in tracked}
+        self._doubted = {key: value for key, value in self._doubted.items() if key in tracked}
+        self._doubt_logged = {key: value for key, value in self._doubt_logged.items() if key in tracked}
         if not calls:
             return 0
         prices = await self.prices.usd([call.mint for call in calls])
@@ -455,7 +520,14 @@ class Bot:
             if not price:
                 continue
             multiple = price / call.price_usd
+            previous, self._last[call.callout_id] = self._last.get(call.callout_id), multiple
             reached = max((m for m in multiples if m <= multiple), default=0.0)
+            if reached > call.milestone:
+                # Avant d'annoncer : second avis ([alerts] confirm_ratio). Un relevé non confirmé n'est même pas noté
+                multiple = await self.confirmed_multiple(call, multiple, previous)
+                if multiple is None:
+                    continue
+                reached = max((m for m in multiples if m <= multiple), default=0.0)
             if reached <= call.milestone:
                 self.store.save_progress(call.callout_id, multiple, now)
                 continue
