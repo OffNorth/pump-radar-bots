@@ -17,6 +17,7 @@ des prix utilise d'autres sources et tourne à part.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections import deque
@@ -25,6 +26,7 @@ from .config import Config
 from .discord import DiscordError
 from .holders import HoldersError
 from .message import format_call, format_change, format_milestone, format_selection, x2_dip_text, x2_time_text
+from .odds import fit_own, load_model, odds_text, own_rows, predict, raw_features, stage_of
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
 from .store import ADDED, LEFT_RANKING, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
@@ -89,6 +91,7 @@ class Bot:
         self.store = store
         self.dry = dry  # pas de Telegram : les messages sont affichés, pas envoyés
         self.clock = clock
+        self.odds_model = load_model(store.get("odds_model"))  # modèle des chances de x5 / x10 / x20 : poids de départ, ou étalonnés par le bot
         self.polls = 0
         self.sent = 0
         self.alerts = 0
@@ -235,9 +238,59 @@ class Bot:
             x2_time = x2_time_text(self.store.x2_delays(callout.user_id), self.store.x2_delays())
         if self.cfg.x2_dip:
             x2_dip = x2_dip_text(self.store.x2_dips(callout.user_id), self.store.x2_dips())
-        text = format_call(caller, callout, token, self.cfg.links, self.now(), record, x2_time, x2_dip)
+        scored = self.call_odds(callout, token)
+        text = format_call(caller, callout, token, self.cfg.links, self.now(), record, x2_time, x2_dip, odds_text(scored[0]) if scored else "")
         message_id = await self.sender.send(text)
         self.store.record(callout, caller, SHOWN if self.dry else SENT, self.clock(), message_id)
+        if scored:
+            odds, features = scored
+            self.store.save_odds(callout.id, json.dumps(features), odds.p5, odds.p10, odds.p20)
+
+    def call_odds(self, callout: Callout, token):
+        """
+        Les chances de x5 / x10 / x20 de CE call (callsbot/odds.py) avec ses critères, ou None : option éteinte, market cap au call
+        inconnue, ou erreur. Une erreur ici ne doit JAMAIS retarder ni empêcher l'envoi d'un call : la ligne est simplement omise.
+        """
+        if not self.cfg.odds or not callout.mcap_usd:
+            return None
+        try:
+            row = self.store.caller(callout.user_id)  # % de x2 du caller sur 7 jours (compte épinglé sans fiche : inconnu = neutre)
+            features = raw_features(
+                callout.mcap_usd, stage_of(getattr(token, "graduated", None)), row.x2_pct if row else None,
+                getattr(token, "holders", None), getattr(token, "liquidity_usd", None),
+            )
+            return predict(self.odds_model, features), features
+        except Exception as e:  # noqa: BLE001
+            self._warn(f"x5 / x10 / x20 odds not computed for {callout.mint}: {e}")
+            return None
+
+    async def refit_odds(self) -> bool:
+        """
+        Étalonne les chances sur l'histoire du bot : reprend ses calls relayés mûrs, refait les poids (calcul dans un fil à part : il ne
+        retarde ni les calls ni les alertes) et garde le modèle en base. Renvoie False s'il n'y a pas encore assez de calls propres
+        (`[odds] min_calls`) ou si l'étalonnage a échoué : le modèle en cours reste alors inchangé.
+        """
+        rows = own_rows(self.store.odds_history(self.clock() - self.cfg.odds_mature_hours * 3600))
+        if len(rows) < self.cfg.odds_min_calls:
+            return False
+        try:
+            model = await asyncio.to_thread(fit_own, load_model(None), rows, self.cfg.odds_prior_weight, self.clock())
+        except Exception:
+            log.exception("x5 / x10 / x20 odds could not be recalibrated: the current model is kept")
+            return False
+        self.odds_model = model
+        self.store.set("odds_model", model.to_json())
+        log.info("x5 / x10 / x20 odds recalibrated on %d of the bot's own calls (x5: %d, model built on %d calls in total)", model.own_n, sum(1 for _, m in rows if m >= 5), model.n)
+        return True
+
+    async def odds_loop(self):
+        """Étalonne les chances toutes les `[odds] refit_hours` heures (et une première fois au démarrage, si le bot a assez de calls)."""
+        while True:
+            try:
+                await self.refit_odds()
+            except Exception:
+                log.exception("Unexpected error while recalibrating the odds")
+            await asyncio.sleep(self.cfg.odds_refit_hours * 3600)
 
     async def copy_to_discord(self, callout: Callout, caller: str, token):
         """
@@ -643,4 +696,6 @@ class Bot:
                 " and every %.0f s otherwise", self.cfg.live.idle_s,
             )
             loops.append(self.live.run())
+        if self.cfg.odds:
+            loops.append(self.odds_loop())  # les chances de x5 / x10 / x20 s'étalonnent toutes seules
         await asyncio.gather(*loops)

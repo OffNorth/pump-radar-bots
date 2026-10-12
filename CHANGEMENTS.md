@@ -22,6 +22,84 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-12 : fusion du canal direct, du second avis des paliers et des chances par call
+
+- **Branche :** `zig/fusion-octobre` = `zig/flux-direct` + `zig/garde-fou-prix` + `valentin/score-chances`. **Auteur :** zig, avec Claude.
+- **Pourquoi :** trois sujets attendaient chacun sur sa branche, deux d'entre eux seulement sur le PC de zig. Les réunir évite que chacun travaille sur une base différente.
+- **Conflits résolus** (ajouts des deux côtés, tout est gardé) : `CHANGEMENTS.md`, `CLAUDE.md`, `callsbot/bot.py`, `tests/test_bot.py`.
+- **Deux changements faits à la branche de Valentin pendant la fusion :**
+  1. **La ligne 🎲 et ses messages de journal sont en anglais**, comme tous les textes visibles depuis le 6 octobre (la branche partait d'avant) :
+     `🎲 Odds for this call: ×5 ≈ 24% · ×10 ≈ 11% · ×20 ≈ 4% (estimate from 331 past calls, not a promise)`.
+  2. **`[message] odds` est désactivé par défaut** (il était activé). Raisons : la ligne n'a jamais été vue dans le vrai channel ; le modèle départage peu les calls
+     (AUC 0,63 pour x5, 0,5 = hasard ; 20 x10 et 7 x20 seulement au départ) ; un pourcentage affiché sera lu comme une prédiction, même avec « not a promise ».
+     **À décider entre zig et Valentin.** Pour l'allumer : `odds = true` dans `[message]` de `pumpfun-calls-bot/config.toml`, puis relancer le bot
+     (à essayer d'abord avec `start.bat --console`). **Attention :** éteinte, l'option n'enregistre pas les critères des calls, donc le bot ne s'étalonne pas.
+- **Actif dès le redémarrage du bot :** le canal direct (`[live] enabled = true`) et le second avis avant un palier (`[alerts] confirm_ratio`). Les 4 colonnes
+  `odds_*` sont ajoutées toutes seules à `data/callers.db` au démarrage, sans effet tant que l'option est éteinte.
+- **Vérifié :** les deux suites de tests après chaque fusion (291 tests pour `pumpfun-calls-bot`, 65 pour `abo-bot`).
+- **PAS vérifié :** aucun essai réel après la fusion (ni Telegram, ni pump.fun, ni canal direct) ; les trois sujets n'ont jamais tourné ensemble en vrai ;
+  la ligne 🎲 n'a jamais été affichée dans Telegram. Les points « non vérifié » de chaque entrée ci-dessous restent valables.
+
+---
+
+## 2026-10-12 : `pumpfun-calls-bot` : chances de x5, x10 et x20 de CHAQUE call, qui s'étalonnent toutes seules
+
+- **Mise à jour du 12/10 (fusion, voir l'entrée au-dessus) :** ligne traduite en anglais et **désactivée par défaut** ; la branche a bien été poussée.
+- **Branche :** `valentin/score-chances`, posée sur `valentin/dip-par-caller` (elle-même sur les branches précédentes). Pull request à ouvrir après accord de
+  Valentin : **rien n'est poussé ni fusionné** à l'heure où ceci est écrit.
+- **Auteur :** Valentin, avec Claude.
+- **État :** prêt à relire, tests passés (214 pour `pumpfun-calls-bot`, 60 pour `abo-bot`). **Activé par défaut** (`[message] odds = true`) : le prochain call relayé
+  portera la ligne. **Jamais essayé avec un vrai Telegram** : la mise en forme dans le channel n'a pas été vue.
+
+### Pourquoi
+Sur les 8 premiers jours du channel (export du 12/10/2026, 331 tokens), 59 % des calls relayés ont fait x2, mais seulement 15 % x5, 6 % x10 et 2 % x20. Valentin voulait
+**un pourcentage pour chaque call** (« ce call a 24 % de faire x5 »), pas un taux moyen du bot. Les taux dépendent du call : plus le token est petit et jeune au moment
+du call, plus il a de chances de monter fort.
+
+### Ce qui change
+Sous les lignes du temps pour faire x2 et de la baisse avant le x2, une ligne de plus, propre à ce call :
+`🎲 Chances de ce call : ×5 ≈ 24 % · ×10 ≈ 11 % · ×20 ≈ 4 % (estimation sur 331 calls passés, pas une promesse)`
+
+Comment c'est calculé (`callsbot/odds.py`, une régression logistique : une somme pondérée de 5 critères transformée en pourcentage) :
+- **5 critères, tous connus à l'envoi :** market cap au call, stade (courbe pump.fun ou migré), % de x2 du caller sur 7 jours, nombre de détenteurs, liquidité. Un critère inconnu
+  (fiche du token trop lente, compte épinglé sans statistiques) est **neutre** : il prend la valeur moyenne et ne pousse ni vers le haut ni vers le bas.
+- **x5 et x10** ont chacun leurs poids. **x20** (7 cas seulement) est déduit de x10 : chance de x10 × part des x10 qui font aussi x20 (comptée, et mise à jour avec les calls du bot).
+- **Poids de départ :** appris sur les 331 tokens du channel. Mesuré en validation croisée (5 plis, 3 tirages) : il bat la table « stade × market cap » (x5 : log-loss 0,414 contre 0,428 ;
+  x10 : 0,217 contre 0,219) et le taux unique (0,433 ; 0,231). **La capacité à départager les calls reste modeste** : AUC 0,63 pour x5 et 0,72 pour x10 (0,5 = hasard).
+  Dans les 331 calls, les chances annoncées pour x5 vont de 3 % à 33 % (médiane 15 %) ; par quart de chance annoncée, le taux réel suit (annoncé 8 / 13 / 17 / 24 %, réel 4 / 15 / 18 / 25 %,
+  mesuré sur les mêmes données que l'apprentissage : optimiste, la validation croisée est la mesure honnête).
+
+### S'étalonner tout seul
+Toutes les `[odds] refit_hours` heures (6 par défaut), le bot reprend **ses propres calls relayés** (mûrs : plus de `mature_hours` heures, prix relevé au moins une fois, un seul call par
+token), regarde lesquels ont vraiment fait x5 / x10 / x20 et **refait les poids**. Les poids de départ ne disparaissent pas d'un coup : ils pèsent `prior_weight` (150) calls fictifs, de moins en
+moins face à l'histoire du bot qui grossit chaque jour. Avant `min_calls` (40) calls propres mûrs, rien ne change. Le calcul tourne dans un fil à part (0,2 s pour 331 calls, 1,8 s pour 3 000) :
+il ne retarde ni les calls ni les alertes. Le modèle étalonné est gardé dans `meta` (clé `odds_model`) et **survit à un redémarrage** ; l'étalonnage échoué ou non fini garde le modèle en cours.
+Chaque call garde ses critères et les trois chances annoncées (colonnes `odds_feat` en JSON, `odds_p5`, `odds_p10`, `odds_p20` de `calls`, ajoutées toutes seules aux bases existantes) ; le résultat
+réel est déjà là (`max_multiple`).
+
+### Comment l'activer, l'annuler, le régler
+- **Éteindre :** `[message] odds = false` dans `config.toml`, puis relancer le bot (plus de ligne, plus d'enregistrement, plus d'étalonnage). Les colonnes ajoutées restent, sans effet.
+- **Repartir des poids de départ :** `DELETE FROM meta WHERE key = 'odds_model'` dans `data/callers.db` (bot arrêté), puis relancer.
+- **Réglages `[odds]` :** `prior_weight` (1 à 100000, défaut 150 : plus haut = le bot suit ses données plus lentement), `mature_hours` (1 à 720, défaut 24), `min_calls` (5 à 100000, défaut 40),
+  `refit_hours` (1 à 168, défaut 6).
+- **Tout annuler :** sur GitHub, **Revert** de la pull request.
+
+### Ce qu'il faut savoir et surveiller
+- **Ce n'est pas une promesse ni un conseil.** « ×5 » = le prix a touché 5 fois son prix au call à un moment (prix DexScreener relevé toutes les 30 s), pas un gain encaissable. Le texte le dit.
+  Règle 5 de `CLAUDE.md` : aucun chiffre inventé, tout est mesuré, et le nombre de calls derrière le modèle est affiché.
+- **Données de départ minces** : un seul channel, des callers déjà sélectionnés, 8 jours. x10 = 20 cas et x20 = 7 cas : ces pourcentages sont très incertains. Les critères sont liés entre eux
+  (petit = jeune = peu de détenteurs = courbe) : on ne sait pas lequel compte vraiment.
+- **Une erreur dans ce calcul ne bloque jamais un call** : la ligne est omise et l'erreur va dans le journal (`Chances de x5 / x10 / x20 non calculées pour …`).
+- **Un bug trouvé et corrigé en test** : avec un rappel très fort vers le départ, la descente divergeait (poids de l'ordre de 1e134). Le pas est maintenant réduit en proportion, et un modèle non fini
+  n'est jamais gardé.
+- **À mesurer dans quelques semaines** : comparer les chances annoncées au taux réel, par tranche :
+  `SELECT ROUND(odds_p5, 1) AS annonce, COUNT(*) AS n, AVG(max_multiple >= 5) AS reel FROM calls WHERE odds_feat IS NOT NULL AND checked_ts IS NOT NULL GROUP BY 1 ORDER BY 1`.
+  Un écart durable dit que les chiffres de départ ne tiennent plus : baisser `prior_weight` pour que le bot suive plus vite ses données.
+- **Non vérifié** : l'affichage réel dans Telegram ; la tenue du modèle au-delà des 8 jours de départ ; l'étalonnage sur de vrais calls du bot (testé avec des calls fabriqués et avec les 331 calls
+  du channel : les poids refaits restent proches du départ, comme attendu).
+
+---
+
 ## 2026-10-10 : canal direct de pump.fun, pour relayer un call sans attendre le tour du relevé
 
 - **Branche :** `zig/flux-direct` (partie de `zig/textes-anglais`). **Auteur :** zig, avec Claude.

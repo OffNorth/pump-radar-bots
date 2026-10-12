@@ -194,6 +194,15 @@ class Config:
     x2_time: bool = True
     # Dessous : de combien ses calls relayés baissent d'habitude sous le prix du call avant leur x2
     x2_dip: bool = True
+    # Dessous encore : les chances que ce call monte à x5, x10, x20 (callsbot/odds.py). Désactivé par défaut : jamais vu dans le vrai channel
+    odds: bool = False
+    # Poids des réglages de départ face à l'histoire du bot, en calls fictifs (voir [odds] dans config.toml)
+    odds_prior_weight: float = 150.0
+    # Âge minimal, en heures, d'un call relayé pour entrer dans l'étalonnage des chances (voir [odds] dans config.toml)
+    odds_mature_hours: float = 24.0
+    # Nombre minimal de calls propres mûrs avant le premier étalonnage, et délai entre deux étalonnages en heures (voir [odds] dans config.toml)
+    odds_min_calls: int = 40
+    odds_refit_hours: float = 6.0
     links: list[Link] = field(default_factory=lambda: [Link(*pair) for pair in DEFAULT_LINKS])
     telegram_token: str = ""
     telegram_chat_id: str = ""
@@ -424,6 +433,11 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         link_preview=_flag(message, "link_preview", False, "message"),
         x2_time=_flag(message, "x2_time", True, "message"),
         x2_dip=_flag(message, "x2_dip", True, "message"),
+        odds=_flag(message, "odds", False, "message"),
+        odds_prior_weight=_number(raw.get("odds") or {}, "prior_weight", 150.0, 1.0, "odds", 100000.0),
+        odds_mature_hours=_number(raw.get("odds") or {}, "mature_hours", 24.0, 1.0, "odds", 720.0),
+        odds_min_calls=int(_number(raw.get("odds") or {}, "min_calls", 40, 5, "odds", 100000)),
+        odds_refit_hours=_number(raw.get("odds") or {}, "refit_hours", 6.0, 1.0, "odds", 168.0),
         links=links,
         telegram_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=env.get("TELEGRAM_CHAT_ID", "").strip(),

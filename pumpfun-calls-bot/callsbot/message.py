@@ -275,12 +275,13 @@ def format_tweet(
 
 def format_call(
     caller: str, callout: Callout, token: TokenInfo | None, links: list[Link], now: float, record: str = "",
-    x2_time: str = "", x2_dip: str = "",
+    x2_time: str = "", x2_dip: str = "", odds: str = "",
 ) -> str:
     """
     Le message d'un nouveau call. record : la réussite du caller, affichée sous son nom.
     x2_time : le temps que mettent d'habitude ses calls à faire x2 (x2_time_text), affiché dessous.
     x2_dip : de combien ils baissent en moyenne avant ce x2 (x2_dip_text), affiché dessous.
+    odds : les chances de x5 / x10 / x20 de CE call (odds_text), affichées encore dessous.
     """
     profile = f"https://pump.fun/profile/{callout.wallet}"
     lines = [f'🔔 <b>New call from <a href="{esc(profile)}">{esc(caller)}</a></b>']
@@ -292,6 +293,8 @@ def format_call(
     if x2_dip:
         # Une ligne 📉 par groupe (le caller, puis tous les callers), collées entre elles
         lines += [""] + [f"📉 {esc(line)}" for line in x2_dip.split("\n")]
+    if odds:
+        lines += ["", f"🎲 {esc(odds)}"]
     lines.append("")
 
     title = token_title(
