@@ -161,6 +161,15 @@ class Store:
         rows = self.db.execute(f"SELECT callout_id FROM calls WHERE callout_id IN ({marks})", callout_ids)
         return {row[0] for row in rows}
 
+    def called(self, wallet: str, mint: str) -> bool:
+        """
+        Ce wallet a-t-il déjà un call noté sur ce token ? pump.fun n'accepte qu'un call par personne et par token
+        (aucun doublon sur les 439 calls relayés au 10 octobre 2026) : un nouveau call sur ce token vient donc
+        de quelqu'un d'autre.
+        """
+        row = self.db.execute("SELECT 1 FROM calls WHERE wallet = ? AND mint = ? LIMIT 1", (wallet, mint)).fetchone()
+        return row is not None
+
     def record(self, callout: Callout, caller: str, status: str, now: float, message_id: int | None = None):
         # low_multiple part de 1 (le prix du call) : il ne peut que descendre ensuite (save_progress)
         self.db.execute(

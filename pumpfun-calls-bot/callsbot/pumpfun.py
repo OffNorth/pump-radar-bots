@@ -162,6 +162,8 @@ class PumpFun:
         # Heure de pump.fun moins heure de ce PC, en secondes : les calls sont datés par le site,
         # et une horloge de PC en retard de quelques secondes fausserait leur âge
         self.clock_offset = 0.0
+        # Sujet du canal direct (live.py), tel que le flux le donne à chaque relevé. Vide avant le premier relevé.
+        self.live_subject = ""
         self._lock = asyncio.Lock()
         self._next_at = 0.0
 
@@ -219,6 +221,8 @@ class PumpFun:
         items = data.get("coins") if isinstance(data, dict) else None
         if not isinstance(items, list):
             raise ApiError("unreadable call feed (the format may have changed)")
+        if not page_token:
+            self.live_subject = str(data.get("liveSubject") or "")
         callouts = [c for c in (parse_feed_item(item) for item in items) if c]
         return callouts, str(data.get("nextPageToken") or "")
 

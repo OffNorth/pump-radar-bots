@@ -31,6 +31,34 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual([link.label for link in cfg.links[:2]], ["Terminal", "pump.fun"])
         self.assertEqual(cfg.links[0].url, "https://trade.padre.gg/trade/solana/{mint}")
 
+    def test_live_channel_settings(self):
+        cfg = parse_config({}, {})
+        self.assertFalse(cfg.live.enabled)  # le canal direct est un choix : sans [live], le bot relève comme avant
+        self.assertEqual((cfg.live.idle_s, cfg.live.rpc_url), (20.0, "https://api.mainnet-beta.solana.com"))
+        cfg = parse_config({"live": {"enabled": True, "idle_s": 15, "rpc_url": "https://rpc.example/"}}, {})
+        self.assertEqual((cfg.live.enabled, cfg.live.idle_s, cfg.live.rpc_url), (True, 15.0, "https://rpc.example/"))
+        # Une adresse avec clé d'accès se met dans .env, qui passe devant config.toml
+        cfg = parse_config({"live": {"rpc_url": "https://rpc.example/"}}, {"SOLANA_RPC_URL": "https://rpc.prive/?api-key=SECRET"})
+        self.assertEqual(cfg.live.rpc_url, "https://rpc.prive/?api-key=SECRET")
+        self.assertEqual(parse_config({"live": {"rpc_url": "http://localhost:8899"}}, {}).live.rpc_url, "http://localhost:8899")
+        # Le relevé de fond ne peut pas être plus rapide que l'intervalle des requêtes
+        self.assertEqual(parse_config({"polling": {"interval_s": 25}}, {}).live.idle_s, 25.0)
+
+    def test_live_channel_rejects_bad_values(self):
+        for raw, env in (
+            ({"live": {"enabled": "oui"}}, {}),
+            ({"live": {"idle_s": 5}}, {}),  # sous l'intervalle des requêtes à pump.fun
+            ({"live": {"idle_s": 10}, "polling": {"interval_s": 15}}, {}),
+            ({"live": {"idle_s": 120}}, {}),  # plus d'une page de calls s'accumulerait entre deux relevés
+            ({"live": {"rpc_url": "http://rpc.example/"}}, {}),  # en clair sur Internet
+            ({"live": {"rpc_url": "rpc.example"}}, {}),
+            ({"live": {"rpc_url": 12}}, {}),
+            ({}, {"SOLANA_RPC_URL": "ftp://rpc.prive/?api-key=SECRET"}),
+        ):
+            with self.assertRaises(ConfigError, msg=str(raw)) as caught:
+                parse_config(raw, env)
+            self.assertNotIn("SECRET", str(caught.exception))  # l'adresse peut contenir une clé : jamais dans l'erreur
+
     def test_announce_modes(self):
         self.assertEqual(parse_config({}, {}).selection.announce, "admins")
         self.assertEqual(parse_config({"selection": {"announce": "channel"}}, {}).selection.announce, "channel")

@@ -53,7 +53,7 @@ image_from = 5
 #   venv\Scripts\python.exe -m pip install -r requirements.txt
 # Sans ce paquet, ou si la vidéo échoue, l'alerte part avec l'image. false : toujours l'image.
 # Sans effet si image_from vaut 0. Aperçu sans rien envoyer : double-clic sur video.bat.
-video = false
+video = true
 
 # Extension Chrome « Calls Scanner » (dossier extension) : elle lit la page J7Tracker ouverte
 # dans ton navigateur. Le bot relaie les messages des comptes de la liste ci-dessous, et
@@ -104,6 +104,34 @@ lookup_timeout_s = 2
 max_age_min = 30
 # Ne relayer que les calls où le caller a mis au moins cette somme, en dollars (0 : tous).
 min_position_usd = 0
+
+# Canal direct de pump.fun : le site y annonce lui-même les nouveaux calls, sans qu'on les demande (donc sans
+# compter dans les 8 requêtes par minute). Il donne le token du call mais pas son auteur : le bot regarde sur la
+# blockchain si un caller suivi détient ce token (lecture seule, aucune clé) et, si oui, relève le flux tout de
+# suite au lieu d'attendre son tour. C'est toujours le flux qui dit l'auteur et qui fait relayer : une fausse
+# alerte ne coûte qu'un relevé fait plus tôt.
+#
+# ATTENTION, son rythme change et c'est pump.fun qui le règle. Mesuré le 10 octobre 2026 : un moment un message
+# toutes les 2 s (un call annoncé 1,1 s après sa publication), une heure plus tard un message toutes les 15 s
+# (plus lent que le relevé habituel). Le bot ne s'y fie donc que lorsqu'il est rapide, et relève sinon toutes
+# les interval_s secondes exactement comme sans lui. Le journal dit chaque heure combien de temps il a été
+# rapide (« Live channel: fast for … »), et les calls passés par lui portent « (live channel) ».
+# Pour voir ce qu'il vaut à l'instant : double-clic sur live.bat (2 minutes, rien n'est envoyé).
+#
+# Accès non officiel : c'est le canal des visiteurs du site, sans compte ; les réglages de connexion sont lus
+# dans la page du site à chaque démarrage, rien n'est à remplir. pump.fun annonce vouloir le réserver aux
+# comptes connectés : ce jour-là, ou à la moindre panne, le bot continue avec le relevé habituel.
+[live]
+# true : le bot écoute le canal direct. false : relevé habituel seulement (rien d'autre ne change).
+enabled = true
+# Canal rapide : le flux est quand même relevé toutes les idle_s secondes, pour rattraper un call que le canal
+# aurait manqué (entre interval_s et 30). Plus long : le relevé est plus souvent libre de partir à l'instant
+# d'un call, car une requête retient la suivante interval_s secondes ; mais un call manqué attend plus.
+idle_s = 20
+# Adresse du RPC Solana interrogé pour savoir qui détient un token (une petite requête par message du canal,
+# seulement quand il est rapide). Le RPC public suffit. Une adresse avec clé d'accès (Helius, QuickNode…) est
+# un secret : mets-la plutôt dans .env (SOLANA_RPC_URL), qui passe devant cette ligne.
+rpc_url = "https://api.mainnet-beta.solana.com"
 
 [message]
 # true : Telegram affiche l'aperçu du premier lien du message (souvent un tweet cité dans le call).

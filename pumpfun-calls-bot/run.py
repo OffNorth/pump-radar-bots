@@ -10,6 +10,7 @@ Usage :
     python run.py --card       fabrique un aperçu de l'image envoyée aux gros paliers, sans l'envoyer
     python run.py --video      fabrique un aperçu de la vidéo envoyée aux gros paliers, sans l'envoyer
     python run.py --console    affiche les messages dans la console au lieu de les envoyer
+    python run.py --live       écoute le canal direct de pump.fun 2 minutes et dit s'il est rapide, sans rien envoyer
 """
 
 import argparse
@@ -24,7 +25,9 @@ import aiohttp
 from callsbot.bot import Bot
 from callsbot.config import Config, ConfigError, load_config
 from callsbot.discord import Discord, Mirror
+from callsbot.holders import Holders, HoldersError
 from callsbot.inbox import Inbox, start_inbox
+from callsbot.live import LiveError, LiveFeed
 from callsbot.log import setup_logging
 from callsbot.message import format_call, format_milestone, rule_text
 from callsbot.prices import Prices
@@ -191,10 +194,14 @@ async def run_bot(cfg: Config, console: bool) -> int:
                 inbox = await start_inbox(Inbox(cfg, tokens, sender, store, dry=dry))
             cards = card_maker(session, cfg.alerts.video) if cfg.alerts.image_from else None
             mirror = discord_mirror(cfg, session, store, dry)
+            pump = PumpFun(session, cfg.interval_s)
             bot = Bot(
-                cfg, PumpFun(session, cfg.interval_s), tokens, Prices(session), sender, store, dry=dry, cards=cards,
-                mirror=mirror,
+                cfg, pump, tokens, Prices(session), sender, store, dry=dry, cards=cards, mirror=mirror,
+                holders=Holders(session, cfg.live.rpc_url) if cfg.live.enabled else None,
             )
+            if cfg.live.enabled:
+                # Le canal direct remet ce qu'il reçoit au bot ; le sujet à écouter est celui que donne le flux
+                bot.live = LiveFeed(session, bot.on_head, lambda: pump.live_subject)
             await bot.run()
         finally:
             if inbox is not None:
@@ -242,6 +249,89 @@ async def send_test(cfg: Config) -> int:
         print(f"Sent: a test call and an example alert are in channel {cfg.telegram_chat_id}.")
     else:
         print("Preview only: fill in TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env to send it.")
+    return 0
+
+
+async def watch_live(cfg: Config, seconds: float = 120.0) -> int:
+    """
+    Écoute le canal direct de pump.fun et dit ce qu'il vaut en ce moment : son rythme, le retard des calls
+    qu'il annonce, et combien auraient fait relever le flux (token détenu par un caller suivi). Rien n'est
+    envoyé, rien n'est demandé au flux de pump.fun, rien n'est écrit : peut tourner pendant que le bot tourne.
+    """
+    wallets: list[str] = [account.wallet for account in cfg.accounts]
+    called: set[tuple[str, str]] = set()  # (wallet, token) des calls déjà notés : un nouveau call dessus vient d'un autre
+    if cfg.db_path.exists():
+        store = Store(cfg.db_path)
+        try:
+            wallets += [row.wallet for row in store.good_callers() if row.wallet not in wallets]
+            called = set(store.db.execute("SELECT wallet, mint FROM calls"))
+        finally:
+            store.close()
+    print(f"Listening to the pump.fun live channel for {seconds:.0f} s ({len(wallets)} followed wallets)...")
+    seen: set[str] = set()
+    delays: list[float] = []
+    gaps: list[float] = []
+    state = {"last": None, "alarms": 0, "rpc_errors": 0, "fast_checks": 0, "checks": 0}
+
+    async with aiohttp.ClientSession() as session:
+        holders = Holders(session, cfg.live.rpc_url)
+
+        async def on_head(as_of, rows):
+            now = time.monotonic()
+            if state["last"] is not None:
+                gaps.append(now - state["last"])
+            state["last"] = now
+            new = [row for row in rows if row.id not in seen]
+            first = not seen
+            seen.update(row.id for row in new)
+            if first or not new:
+                return
+            delays.extend(as_of - row.created_ts for row in new)
+            if not wallets:
+                return
+            try:
+                held = await holders.held(wallets, sorted({row.mint for row in new}))
+            except HoldersError as e:
+                state["rpc_errors"] += 1
+                print(f"  Solana RPC: {e}")
+                return
+            for row in new:
+                owners = [w for w in wallets if (w, row.mint) in held and (w, row.mint) not in called]
+                if owners:
+                    state["alarms"] += 1
+                    print(f"  {as_of - row.created_ts:4.1f} s after it was published: call on {row.mint}, a token held by {len(owners)} followed wallet(s)")
+
+        feed = LiveFeed(session, on_head)
+        try:
+            await feed.access()
+        except LiveError as e:
+            print(f"Live channel unusable: {e}")
+            return 1
+        task = asyncio.create_task(feed.run())
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            await asyncio.sleep(1)
+            state["checks"] += 1
+            state["fast_checks"] += feed.fast()
+        task.cancel()
+        messages = feed.messages
+
+    if not messages:
+        print("No message received: the live channel is silent right now. The bot polls at its regular pace meanwhile.")
+        return 1
+    print(f"{messages} messages, {len(delays)} new calls announced.")
+    if gaps:
+        print(f"Time between two messages: median {sorted(gaps)[len(gaps) // 2]:.1f} s, longest {max(gaps):.1f} s.")
+    if delays:
+        delays.sort()
+        print(
+            f"Delay between a call and its announcement: median {delays[len(delays) // 2]:.1f} s,"
+            f" 90 % under {delays[int(len(delays) * 0.9)]:.1f} s, longest {delays[-1]:.1f} s."
+        )
+    share = 100 * state["fast_checks"] / max(1, state["checks"])
+    print(f"Fast (usable by the bot) {share:.0f} % of the time. Calls that would have made the bot poll at once: {state['alarms']}.")
+    if share < 50:
+        print("Right now the channel is slower than regular polling: the bot would not rely on it.")
     return 0
 
 
@@ -296,6 +386,7 @@ def main() -> int:
     parser.add_argument("--card", action="store_true", help="build a preview of a call image, without sending it")
     parser.add_argument("--video", action="store_true", help="build a preview of a call video, without sending it")
     parser.add_argument("--console", action="store_true", help="print messages instead of sending them")
+    parser.add_argument("--live", action="store_true", help="listen to the pump.fun live channel and report how fast it is")
     args = parser.parse_args()
 
     for stream in (sys.stdout, sys.stderr):
@@ -316,6 +407,8 @@ def main() -> int:
             return asyncio.run(list_channels(cfg))
         if args.card or args.video:
             return asyncio.run(preview_card(cfg, video=args.video))
+        if args.live:
+            return asyncio.run(watch_live(cfg))
 
         lock = acquire_lock(cfg.db_path.with_name("bot.lock"))
         if lock is None:

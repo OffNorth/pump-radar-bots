@@ -10,6 +10,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -143,6 +144,28 @@ class Discord:
     footer: str = ""
 
 
+# RPC Solana public : suffit pour la lecture que fait le canal direct (une petite requête toutes les 2 s au plus)
+DEFAULT_RPC = "https://api.mainnet-beta.solana.com"
+
+
+@dataclass
+class Live:
+    """
+    Canal direct de pump.fun (live.py) : le site y annonce les nouveaux calls sans qu'on les demande. Quand il est
+    rapide, le bot relève le flux à l'instant où un caller suivi a peut-être fait un call, au lieu d'attendre son
+    tour ; quand il est lent ou muet (c'est pump.fun qui décide), le bot relève à intervalle fixe, comme sans lui.
+    """
+
+    enabled: bool = False
+    # Canal rapide : relevé de fond du flux toutes les idle_s secondes, pour rattraper un call que le canal
+    # aurait manqué. Plus c'est long, plus le relevé est libre de partir à l'instant d'un call (une requête
+    # retient la suivante 7,5 s), mais plus un call manqué attend.
+    idle_s: float = 20.0
+    # Adresse du RPC Solana qui dit quels callers suivis détiennent un token. Lecture seule, aucune clé de wallet.
+    # Une adresse avec clé d'accès (Helius, QuickNode…) est un secret : la mettre dans .env (SOLANA_RPC_URL).
+    rpc_url: str = DEFAULT_RPC
+
+
 @dataclass
 class Config:
     accounts: list[Account] = field(default_factory=list)  # toujours suivis, quelle que soit leur réussite
@@ -150,6 +173,7 @@ class Config:
     alerts: Alerts = field(default_factory=Alerts)
     extension: Extension = field(default_factory=Extension)
     discord: Discord = field(default_factory=Discord)
+    live: Live = field(default_factory=Live)
     interval_s: float = 7.5
     # Temps maximal accordé à la fiche du token (Jupiter / DexScreener) avant d'envoyer le call :
     # passé ce délai le call part sans la fiche, plutôt que d'attendre. En temps normal elle répond en 0,1 s.
@@ -319,6 +343,28 @@ def _discord(table: dict) -> Discord:
     )
 
 
+# Au-delà, plus de 50 calls (une page du flux) peuvent s'accumuler entre deux relevés de fond aux heures chargées
+MAX_IDLE_S = 30.0
+
+
+def _live(table: dict, env: dict[str, str], interval_s: float) -> Live:
+    # .env passe devant config.toml : une adresse de RPC avec clé d'accès n'a pas sa place dans Git
+    from_env = env.get("SOLANA_RPC_URL", "").strip()
+    rpc_url = from_env or table.get("rpc_url", DEFAULT_RPC)
+    where = "SOLANA_RPC_URL (.env)" if from_env else "[live] rpc_url"
+    parts = urlsplit(rpc_url) if isinstance(rpc_url, str) else None
+    local = parts is not None and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    if parts is None or not parts.hostname or parts.scheme not in ("https", "http") or (parts.scheme == "http" and not local):
+        # L'adresse n'est pas répétée dans l'erreur : elle peut contenir une clé d'accès
+        raise ConfigError(f"{where} must be an https:// address (http:// only for localhost)")
+    return Live(
+        enabled=_flag(table, "enabled", False, "live"),
+        # Pas plus court que l'intervalle des requêtes : le relevé de fond ne peut pas aller plus vite que lui
+        idle_s=_number(table, "idle_s", max(20.0, interval_s), interval_s, "live", MAX_IDLE_S),
+        rpc_url=rpc_url.strip(),
+    )
+
+
 def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
     accounts = _accounts(raw)
     selection = _selection(raw.get("selection") or {})
@@ -347,13 +393,15 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
                 raise ConfigError(f"[message] invalid link: {item}")
             links.append(Link(label, url))
 
+    interval_s = _number(polling, "interval_s", 7.5, MIN_INTERVAL_S, "polling")
     return Config(
         accounts=accounts,
         selection=selection,
         alerts=_alerts(raw.get("alerts") or {}),
         extension=_extension(raw.get("extension") or {}),
         discord=_discord(raw.get("discord") or {}),
-        interval_s=_number(polling, "interval_s", 7.5, MIN_INTERVAL_S, "polling"),
+        live=_live(raw.get("live") or {}, env, interval_s),
+        interval_s=interval_s,
         lookup_timeout_s=_number(polling, "lookup_timeout_s", 2.0, 0.5, "polling", 15.0),
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
         min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
@@ -380,7 +428,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     root = config_path.resolve().parent
     # Les variables d'environnement passent devant le fichier .env
     env = read_env_file(root / ".env")
-    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "DISCORD_WEBHOOK_URL"):
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "DISCORD_WEBHOOK_URL", "SOLANA_RPC_URL"):
         if os.environ.get(key):
             env[key] = os.environ[key]
     return parse_config(raw, env, root)

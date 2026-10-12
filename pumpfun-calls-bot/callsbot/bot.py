@@ -23,6 +23,7 @@ from collections import deque
 
 from .config import Config
 from .discord import DiscordError
+from .holders import HoldersError
 from .message import format_call, format_change, format_milestone, format_selection, x2_dip_text, x2_time_text
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
@@ -43,15 +44,39 @@ SAFE_INTERVAL_S = 10.0
 # statistiques, quand il y a des callers à relayer : le flux passe avant (plus tôt on voit le call,
 # plus tôt on est sur le graphique). Sans caller suivi, un sur un : rien à relayer, la liste se bâtit vite.
 FEED_PER_STATS = 2
+# Canal direct : un call qu'il a annoncé et que le flux ne montre pas encore est cherché au plus ce temps
+# (secondes). Passé ce délai on cesse de le chercher (modération du site, filtre) ; s'il paraît plus tard, le
+# relevé de fond le prend comme n'importe quel call.
+AWAIT_MAX_S = 30.0
+# Canal direct en régime rapide, pendant le jugement de la liste : écart entre deux requêtes de statistiques,
+# en secondes. Chaque requête à pump.fun retient la suivante 7,5 s : espacées, elles laissent le relevé libre
+# de partir à l'instant où un call paraît. 100 callers à juger prennent alors 50 minutes au lieu de 37.
+LIVE_STATS_GAP_S = 30.0
+# Identifiants de calls du canal direct gardés en mémoire, pour ne pas vérifier deux fois le même
+HEAD_SEEN_MAX = 2000
 
 
 class Bot:
     def __init__(
         self, cfg: Config, pump, tokens, prices, sender, store: Store, dry: bool = False, clock=time.time,
-        cards=None, mirror=None,
+        cards=None, mirror=None, live=None, holders=None, steady=time.monotonic,
     ):
         self.cards = cards  # fabrique des images et vidéos de calls (None : alertes en texte seulement)
         self.mirror = mirror  # copie d'une partie des calls vers Discord (None : rien ne part sur Discord)
+        # Canal direct de pump.fun (live.py) et lecture de la blockchain qui va avec (holders.py). None : le bot
+        # relève le flux à intervalle fixe, comme avant. Le canal ne publie rien : il dit seulement QUAND relever.
+        self.live = live
+        self.holders = holders
+        self.steady = steady  # horloge qui ne recule jamais, pour les délais entre requêtes
+        # Calls annoncés par le canal direct et attendus dans le flux : identifiant → heure du call
+        self.awaited: dict[str, float] = {}
+        self._head_seen: dict[str, None] = {}  # calls du canal direct déjà examinés
+        self._wake = asyncio.Event()  # levé quand un call attendu vient d'être noté
+        self._last_feed = float("-inf")  # dernier relevé du flux et dernière requête de statistiques (horloge steady)
+        self._last_stats = float("-inf")
+        self.live_alarms = 0  # calls annoncés par le canal direct qui ont fait relever le flux
+        self.live_hits = 0  # calls relayés que le canal direct avait annoncés
+        self._fast_mark = 0.0
         self.cfg = cfg
         self.pump = pump
         self.tokens = tokens
@@ -94,6 +119,9 @@ class Bot:
         rows = [row for row in rows if row.x2_pct is None or row.x2_pct >= self.cfg.selection.min_x2_pct]
         self.good = {row.user_id: row for row in rows}
         self.good_wallets = {row.wallet: row for row in rows}
+
+    def followed_wallets(self) -> list[str]:
+        return list(dict.fromkeys([*self.good_wallets, *self.pinned]))
 
     def author(self, callout: Callout) -> tuple[str, str] | None:
         """Nom et réussite de l'auteur s'il est suivi, None sinon."""
@@ -215,17 +243,113 @@ class Bot:
         except Exception:
             log.exception("Unexpected error while copying to Discord")
 
+    # --- canal direct ------------------------------------------------------------------
+
+    def live_on(self) -> bool:
+        """
+        Le bot se fie-t-il au canal direct à cet instant ? Seulement s'il est en régime rapide (live.py), qu'il y
+        a quelqu'un à suivre et que le flux a déjà été relevé une fois. Sinon le bot relève à intervalle fixe.
+        """
+        return (
+            self.live is not None and self.holders is not None and self.live.fast()
+            and bool(self.good_wallets or self.pinned) and bool(self.store.get("feed_head"))
+        )
+
+    def forget_stale(self):
+        """Cesse d'attendre les calls annoncés depuis plus de AWAIT_MAX_S secondes."""
+        if self.awaited:
+            limit = self.now() - AWAIT_MAX_S
+            self.awaited = {callout_id: ts for callout_id, ts in self.awaited.items() if ts >= limit}
+
+    async def on_head(self, as_of: float, rows) -> None:
+        """
+        Un message du canal direct : les calls les plus récents du site, sans leur auteur. Ceux dont le token est
+        détenu par un caller suivi (lecture de la blockchain) viennent peut-être de lui : ils sont notés comme
+        attendus et le relevé du flux part tout de suite. C'est le flux qui dira l'auteur et qui fera relayer :
+        une fausse alerte ne coûte qu'un relevé fait plus tôt, jamais un message faux.
+        """
+        if not self.live_on():
+            return
+        head = float(self.store.get("feed_head") or 0)
+        floor = self.cfg.min_position_usd
+        fresh = []
+        for row in rows:
+            if row.id in self._head_seen:
+                continue
+            self._head_seen[row.id] = None
+            if row.created_ts <= head or row.flagged:
+                continue  # déjà couvert par un relevé, ou masqué par le site
+            if floor and row.cost_usd is not None and row.cost_usd < floor:
+                continue  # sous min_position_usd : le flux ne le montrera pas
+            fresh.append(row)
+        while len(self._head_seen) > HEAD_SEEN_MAX:
+            del self._head_seen[next(iter(self._head_seen))]
+        if not fresh:
+            return
+        wallets = self.followed_wallets()
+        try:
+            held = await self.holders.held(wallets, sorted({row.mint for row in fresh}))
+        except HoldersError as e:
+            # Sans réponse de la blockchain on ne sait pas : dans le doute on relève, au rythme d'avant
+            self._warn(f"Live channel: cannot tell who holds the new tokens ({e}); polling at the regular pace meanwhile")
+            suspects = fresh
+        else:
+            # Un caller suivi détient le token et n'a pas encore de call dessus : ce call est peut-être le sien
+            suspects = [
+                row for row in fresh
+                if any((wallet, row.mint) in held and not self.store.called(wallet, row.mint) for wallet in wallets)
+            ]
+        for row in suspects:
+            self.awaited[row.id] = row.created_ts
+        if suspects:
+            self.live_alarms += len(suspects)
+            self._wake.set()
+
+    def turn_due(self) -> bool:
+        """Canal direct en régime rapide : y a-t-il une raison d'interroger pump.fun maintenant ?"""
+        if self.awaited or self.pending or self.selection_due():
+            return True
+        now = self.steady()
+        if now - self._last_feed >= self.cfg.live.idle_s:
+            return True  # relevé de fond : le filet si le canal direct a manqué un call
+        return bool(self.queue) and now - self._last_stats >= LIVE_STATS_GAP_S
+
+    async def wait_turn(self, tick_s: float = 1.0):
+        """
+        Canal direct en régime rapide : le relevé n'a plus à tourner sans cesse. On attend une raison d'interroger
+        pump.fun (turn_due). Comme aucune requête n'est partie depuis un moment, celle du call attendu part alors
+        sans attendre son tour. Sans canal direct, ou s'il n'est plus rapide, on n'attend rien : le relevé repart
+        aussitôt, à l'intervalle habituel.
+        """
+        while self.live_on():
+            self.forget_stale()
+            if self.turn_due():
+                return
+            self._wake.clear()
+            try:
+                # Réveil au plus tard dans tick_s : c'est aussi le délai pour remarquer que le canal a ralenti
+                await asyncio.wait_for(self._wake.wait(), tick_s)
+            except asyncio.TimeoutError:
+                pass
+
     async def poll_feed(self) -> int:
         """Relève les nouveaux calls du site et relaie ceux des callers suivis. Renvoie le nombre relayé."""
         head = float(self.store.get("feed_head") or 0)
         first_run = head == 0
+        self.forget_stale()
+        # Calls annoncés par le canal direct : on les prend même si le flux les montre après un call plus récent
+        # (le site dit lui-même qu'un call peut y paraître en retard, sous des calls créés après lui)
+        awaited = set(self.awaited)
         collected: list[Callout] = []
         token = ""
         pages = 0
         for _ in range(MAX_FEED_PAGES):
             pages += 1
             items, token = await self.pump.feed_new(token, self.cfg.min_position_usd)
-            fresh = [c for c in items if c.created_ts > head]
+            self._last_feed = self.steady()
+            for c in items:
+                self.awaited.pop(c.id, None)  # vu dans le flux : plus à attendre
+            fresh = [c for c in items if c.created_ts > head or c.id in awaited]
             collected += fresh
             # Page entamée par des calls déjà vus : tout ce qui est nouveau a été lu
             if first_run or len(fresh) < len(items) or not items or not token:
@@ -239,7 +363,8 @@ class Bot:
         self.polls += 1
         self._feed_busy = pages > 1
         if collected:
-            self.store.set("feed_head", max(c.created_ts for c in collected))
+            # Jamais en arrière : un call attendu peut être plus ancien que le dernier relevé
+            self.store.set("feed_head", max(head, max(c.created_ts for c in collected)))
             # Lu par le Memebot, qui date les calls avec la même horloge que ce bot
             self.store.set("clock_offset", f"{getattr(self.pump, 'clock_offset', 0.0):.1f}")
         if first_run:
@@ -279,7 +404,11 @@ class Bot:
                 break
             sent += 1
             self.sent += 1
-            log.info("%s: call on %s sent %.0f s after it was published", caller, callout.mint, age)
+            via = ""
+            if callout.id in awaited:
+                self.live_hits += 1
+                via = " (live channel)"
+            log.info("%s: call on %s sent %.1f s after it was published%s", caller, callout.mint, age, via)
             await self.copy_to_discord(callout, caller, tokens.get(callout.id))
         return sent
 
@@ -350,11 +479,22 @@ class Bot:
         if self.selection_due():
             await self.start_selection()
             return
+        if self.live_on():
+            # Canal direct : le flux part dès qu'il a une raison (call attendu, envoi à retenter, relevé de fond dû) ;
+            # les statistiques n'occupent que les creux
+            feed_due = bool(self.awaited or self.pending) or self.steady() - self._last_feed >= self.cfg.live.idle_s
+            if self.queue and not feed_due:
+                self._last_stats = self.steady()
+                await self.evaluate_next()
+                return
+            await self.poll_feed()
+            return
         # Le flux passe avant les statistiques : FEED_PER_STATS relevés pour une requête de statistiques
         # quand il y a des callers à relayer (un sur un sinon), et jamais de statistiques si le flux a du retard
         feed_per_stats = FEED_PER_STATS if (self.good or self.pinned) else 1
         if self.queue and self._feed_streak >= feed_per_stats and not self._feed_busy:
             self._feed_streak = 0
+            self._last_stats = self.steady()
             await self.evaluate_next()
             return
         self._feed_streak += 1
@@ -376,6 +516,7 @@ class Bot:
         while True:
             pause = 0.0
             try:
+                await self.wait_turn()
                 await self.step()
                 if failures:
                     log.info("pump.fun is responding again")
@@ -402,6 +543,14 @@ class Bot:
                     "Still running: %d good callers, %d polls, %d calls relayed, %d alerts since launch",
                     len(self.good), self.polls, self.sent, self.alerts,
                 )
+                if self.live is not None:
+                    fast_s = getattr(self.live, "fast_s", 0.0)
+                    log.info(
+                        "Live channel: fast for %.0f min of the last hour; since launch %d calls relayed through it,"
+                        " %d early polls asked",
+                        (fast_s - self._fast_mark) / 60, self.live_hits, self.live_alarms,
+                    )
+                    self._fast_mark = fast_s
 
     async def milestone_loop(self):
         while True:
@@ -415,4 +564,11 @@ class Bot:
         followed = [f"{len(self.good)} good callers"] if self.cfg.selection.enabled else []
         followed += [account.name for account in self.cfg.accounts]
         log.info("Following %s; one poll every %.0f s", ", ".join(followed), self.cfg.interval_s)
-        await asyncio.gather(self.pump_loop(), self.milestone_loop())
+        loops = [self.pump_loop(), self.milestone_loop()]
+        if self.live is not None:
+            log.info(
+                "Live channel enabled: while it is fast, the feed is polled when a followed caller may have called,"
+                " and every %.0f s otherwise", self.cfg.live.idle_s,
+            )
+            loops.append(self.live.run())
+        await asyncio.gather(*loops)

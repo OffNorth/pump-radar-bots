@@ -60,9 +60,11 @@ d'abonnement. Si une demande implique une clé privée, une seed phrase ou un en
 ```
 run.py              point d'entrée. Options : --test (envoie le call le plus récent), --callers (liste des bons callers),
                     --channels (identifiants des channels vus par le bot), --card (aperçu de l'image), --video (aperçu de la vidéo),
-                    --console (affiche sans envoyer)
+                    --console (affiche sans envoyer), --live (écoute le canal direct 2 minutes et dit s'il est rapide)
 callsbot/bot.py     le cœur : boucles pump_loop (flux + sélection) et milestone_loop (paliers), publication des calls
 callsbot/pumpfun.py client de l'API publique de pump.fun (flux des calls, classement, statistiques d'un caller)
+callsbot/live.py    canal direct de pump.fun (option [live]) : le site y pousse la tête du flux, sans requête ; juge s'il est rapide
+callsbot/holders.py quels callers suivis détiennent un token : adresse du compte de tokens calculée, une requête au RPC Solana (lecture seule)
 callsbot/selection.py  judge() : la règle qui dit si un caller est « bon »
 callsbot/store.py   mémoire SQLite (data/callers.db) : calls, callers, meta, signals, tweets
 callsbot/tokens.py  fiche du token (Jupiter puis DexScreener) : nom, mcap, liquidité, détenteurs
@@ -94,6 +96,24 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
    rapides (presque jamais sous le prix du call) et les x2 arrivés des heures après une chute de 65 à 82 % (chiffres dans `CHANGEMENTS.md`).
    `low_multiple` vide = « non mesuré » (call relayé avant cette colonne) : ces calls ne comptent pas, exprès.
    **Ce chiffre ne porte que sur les calls qui ont fait x2** : il ne dit pas qu'un call qui baisse autant remontera. Ne pas le présenter autrement.
+
+### Canal direct de pump.fun (`[live]`, activé sur la branche `zig/flux-direct`)
+Le site pousse la tête du flux des calls (25 plus récents) sur un canal temps réel ; l'écouter ne coûte aucune requête.
+Un message donne le token d'un call, **pas son auteur** : `holders.py` regarde sur la blockchain si un caller suivi détient
+le token (`Bot.on_head`), et si oui le flux est relevé tout de suite (`wait_turn`, `turn_due`). Le canal ne publie rien :
+il dit seulement QUAND relever ; c'est toujours `poll_feed` qui lit l'auteur et relaie.
+- **Son rythme change et c'est pump.fun qui le règle** (mesuré le 10 octobre 2026 : un message toutes les 2 s, puis une heure
+  après un toutes les 15 s, plus lent que le relevé). Le bot ne s'y fie que si `LiveFeed.fast()` est vrai ; sinon **il se
+  comporte exactement comme sans canal**. Ne pas assouplir `QUIET_S` / `FRESH_S` sans mesure : un canal lent pris pour
+  rapide ferait attendre les calls jusqu'à `idle_s`.
+- **La règle 4 tient toujours** : l'écart minimal entre deux requêtes à pump.fun reste `interval_s`. Le gain vient de ce
+  que le relevé ne tourne plus sans cesse quand le canal est rapide : la requête du call part alors sans attendre son tour.
+  Ne jamais faire partir une requête « prioritaire » par-dessus cet écart.
+- **Les identifiants du canal** (communs à tous les visiteurs du site) sont lus dans la page d'accueil de pump.fun au
+  démarrage (`parse_access`) : jamais dans Git, `.env`, un journal ou une erreur (`Access` ne les affiche pas). Le bot ne se
+  connecte qu'à un serveur en `.pump.fun`.
+- **Une adresse de RPC avec clé est un secret** : `.env` (`SOLANA_RPC_URL`), jamais `config.toml` ; les erreurs ne la répètent pas.
+- Accès non officiel : pump.fun annonce un passage à un accès par compte. Ce jour-là le bot continue avec le relevé.
 
 ### Image et vidéo des gros paliers (`[alerts] image_from`, `video`)
 À partir de `image_from` (×5), l'alerte part avec une image du call (`card.py`). Avec `video = true` (**désactivé par défaut**), elle part avec une
@@ -191,6 +211,11 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **Délai de détection** mesuré (99 807 calls en 24 h, relevé à 7,5 s) : médiane **4,5 s** entre la publication d'un call et sa détection, 90 % sous 7,6 s.
   Le flux n'est pas mis en cache (`cf-cache-status: DYNAMIC`) : seul le rythme de relevé compte. Les fiches Jupiter / DexScreener répondent en 30 à 150 ms.
   Le délai d'envoi Telegram **n'a pas été mesuré**.
+- **Canal direct** (mesuré le 10 octobre 2026) : en régime rapide, un call annoncé 1,1 s après sa publication (médiane sur
+  36 calls, 90 % sous 1,75 s), un message toutes les 2 s. En régime lent, un message toutes les 15 s exactement : 7,6 s de
+  médiane (118 calls), donc plus lent que le relevé. Silence complet observé pendant 8 minutes. Une requête au flux ou la
+  page du site ne le réveillent pas. **La part du temps en régime rapide n'est pas connue** (le journal du bot la donne
+  chaque heure). Le RPC public Solana répond en 30 ms à la requête groupée (11 wallets, 3 tokens).
 - **Prix des paliers** : DexScreener se rafraîchit toutes les 30 s, donc relever plus vite (`check_s` < 30) ne sert à rien.
 - **GeckoTerminal** (images) bloque au-delà de ~6 requêtes en 10 s : les requêtes sont espacées (`PAUSE_S`).
 - **Vidéo des gros paliers** (mesuré le 5 octobre 2026, PC de zig, bot en marche) : 5 à 7 s de fabrication en plus de l'image (71 images dessinées,
@@ -248,5 +273,9 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
   la baisse avant le x2 est une médiane (pas la moyenne), comptée depuis le prix du call, et les calls relayés avant sa mise en place n'y entrent pas.
 - **2026-10-06** : tous les textes visibles des deux bots passent en anglais (branche `zig/textes-anglais`) ; commentaires, `config.toml` et docs restent en français. Les commandes d'administration ont des noms anglais, les anciens noms français restent acceptés.
 - **2026-10-06** : audit des deux bots, voir `CHANGEMENTS.md`. À retenir : un message que Telegram refuse (`SendError.rejected`) est sauté, pas réessayé ; le serveur de l'extension vérifie aussi l'en-tête `Host` ; la ronde d'`abo-bot` relit chaque membre avant de le sortir.
-- **Idées non faites** : essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; une source de calls en temps réel si pump.fun en offre une ; mesurer sur données réelles si un abonné
+- **2026-10-10** : canal direct de pump.fun (`[live]`, branche `zig/flux-direct`), après la demande de zig d'un relevé toutes les 1 à 2 s
+  (impossible en baissant l'intervalle). Le canal existe et a été mesuré à 1,1 s, mais **son rythme change** (15 s une heure plus tard) :
+  le bot ne s'y fie que lorsqu'il est rapide. Aucun call réel n'est encore passé par ce chemin. À décider avec le journal : le garder ou non.
+- **Idées non faites** : regarder après quelques jours combien de temps le canal direct est rapide (ligne « Live channel: fast for » du journal) ;
+  essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

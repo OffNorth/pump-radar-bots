@@ -22,6 +22,69 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-10 : canal direct de pump.fun, pour relayer un call sans attendre le tour du relevé
+
+- **Branche :** `zig/flux-direct` (partie de `zig/textes-anglais`). **Auteur :** zig, avec Claude.
+- **La demande de zig :** relever pump.fun toutes les 1 à 2 secondes. **Ce n'est pas possible en baissant
+  `interval_s`** : à 5 s pump.fun bloque en 80 secondes, pour 10 minutes (CLAUDE.md §6). L'intervalle de 7,5 s
+  ne change pas et aucune requête n'est faite en plus.
+- **Ce qui a été trouvé :** le site pump.fun pousse lui-même la tête du flux des calls (les 25 plus récents)
+  sur un canal temps réel, celui de ses visiteurs. L'écouter ne coûte aucune requête. Mesuré le 10 octobre
+  vers 22 h 46 UTC, sur 36 calls : un call y paraît **1,1 s** après sa publication (90 % sous 1,75 s), contre
+  4 s de médiane pour le relevé (202 calls du journal).
+- **Le défaut du canal :** il donne le token d'un call, pas son auteur, et demander l'auteur coûterait une
+  requête par call (il y en a un par seconde sur le site). Le bot regarde donc **sur la blockchain** (RPC
+  public, lecture seule, aucune clé) si un caller suivi détient ce token : un call n'existe que si son auteur
+  détient le token, et sur les 439 calls relayés le wallet du call était toujours celui du classement.
+  Si oui, le bot **relève le flux tout de suite** au lieu d'attendre son tour. C'est toujours le flux qui dit
+  l'auteur et qui fait relayer : une fausse alerte ne coûte qu'un relevé fait plus tôt, jamais un message faux.
+- **LA MAUVAISE SURPRISE, à lire avant d'en attendre quelque chose : le rythme du canal change.** Une heure après
+  la première mesure, il n'envoyait plus qu'un message **toutes les 15 secondes exactement** (et rien du tout
+  pendant 8 minutes entre-temps) : un call y attend alors 7,6 s de médiane, **plus que le relevé**. Écouté 15
+  minutes de suite : 15 s tout du long. Ni une requête au flux ni la page du site ne le réveillent : c'est
+  pump.fun qui règle ce rythme. **On ne sait pas quelle part du temps il est rapide.**
+- **Ce que fait le bot du coup :** il ne se fie au canal que lorsqu'il est rapide (dernier message de moins de
+  6 s, et les 3 derniers messages n'annonçaient que des calls de moins de 5 s : `fast()` dans `live.py`).
+  - *Canal rapide* : le flux est relevé à l'instant d'un call attendu, et sinon toutes les `idle_s` (20 s) en
+    filet. Comme aucune requête n'est partie depuis un moment, celle du call part sans attendre. Estimation,
+    **pas une mesure** : environ 2 s au lieu de 4 pour la majorité des calls ; un call qui tombe juste après
+    un relevé attend encore jusqu'à 7,5 s. Pendant le jugement de la liste, les statistiques passent à une
+    requête toutes les 30 s (100 callers : 50 minutes au lieu de 37).
+  - *Canal lent, muet, ou en panne* : **rien ne change par rapport à avant**, relevé toutes les 7,5 s.
+  - Un call que le canal aurait manqué en régime rapide n'est vu qu'au relevé de fond : jusqu'à 20 s d'attente.
+    C'est le prix du réglage ; `idle_s` plus court réduit cette attente et le gain avec.
+- **Fichiers :** `callsbot/live.py` (connexion au canal, lecture des messages, jugement du rythme),
+  `callsbot/holders.py` (adresse du compte de tokens d'un wallet, requête groupée au RPC), `bot.py` (`on_head`,
+  `wait_turn`, `turn_due`, et `poll_feed` qui accepte un call attendu même s'il paraît sous un call plus récent),
+  `store.py` (`called`), `pumpfun.py` (`live_subject`), `config.py` et `config.toml` (`[live]`), `run.py`
+  (`--live`), `live.bat`, tests `test_live.py`, `test_holders.py` et `LiveTest` dans `test_bot.py`.
+- **Accès non officiel, à savoir :** le bot se connecte comme un visiteur anonyme du site. Les réglages de
+  connexion (adresse du serveur, identifiants communs à tous les visiteurs) sont lus dans la page d'accueil de
+  pump.fun à chaque démarrage : **rien n'est écrit dans Git ni dans `.env`, et ils ne paraissent dans aucun
+  journal**. Le code du site annonce un passage à un accès par compte : ce jour-là le canal se taira pour nous
+  et le bot continuera avec le relevé (une ligne « Live channel down » dans le journal).
+- **Activer / annuler :** `[live] enabled = true` dans `config.toml` (c'est le cas sur cette branche, à la
+  demande de zig), `false` pour revenir au relevé seul ; relancer le bot. Sans section `[live]`, c'est désactivé.
+- **À surveiller dans le journal :**
+  - chaque heure : `Live channel: fast for N min of the last hour; since launch X calls relayed through it` ;
+    si N reste à 0 plusieurs jours, le canal ne sert à rien et autant le désactiver ;
+  - les calls passés par lui : `sent 1.6 s after it was published (live channel)` (le délai est maintenant
+    écrit au dixième de seconde) ;
+  - `Live channel down: …` : panne ou accès fermé, le relevé continue ;
+  - `cannot tell who holds the new tokens` : le RPC public ne répond pas ; le bot relève alors au rythme d'avant.
+    Si ça revient souvent, mettre un RPC gratuit avec clé dans `.env` (`SOLANA_RPC_URL`).
+  - `live.bat` : écoute le canal 2 minutes et dit s'il est rapide, sans rien envoyer (peut tourner avec le bot).
+- **Vérifié :** 247 tests du bot des calls (dont 52 nouveaux) ; le calcul des adresses de comptes de tokens
+  sur la vraie blockchain (6 comptes sur 6 retrouvés, avec le bon token et le bon wallet) ; le RPC public
+  répond en 30 ms ; la connexion réelle au canal depuis le bot et `run.py --live` de bout en bout.
+- **PAS vérifié :** un call réel relayé par ce chemin (le canal était lent pendant tous les essais du bot) ;
+  le nombre de fausses alertes en régime rapide ; la tenue sur plusieurs jours ; ce que fait pump.fun si
+  beaucoup de bots écoutent ce canal. Le gain de 2 s est une estimation.
+- **Aussi appris, utile ailleurs :** le site écrit lui-même qu'un call peut paraître dans le flux APRÈS un call
+  créé plus tard (« created before the head but linked after it »). Le relevé, qui ne garde que les calls plus
+  récents que le dernier vu, peut donc en manquer un, canal direct ou pas. Non corrigé ici, sauf pour les calls
+  que le canal a annoncés.
+
 ## 2026-10-06 : audit des deux bots (bugs, sécurité, vitesse) et corrections
 
 - **Branche :** `zig/textes-anglais` (même branche que le passage à l'anglais). **Auteur :** zig, avec Claude.

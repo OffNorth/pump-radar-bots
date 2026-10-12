@@ -260,6 +260,9 @@ l'adresse est citée dans un message du fil, quel qu'en soit l'auteur. Essayé e
 | | `lookup_timeout_s` | Temps maximal accordé à la fiche du token avant d'envoyer le call (2). Passé ce délai, le call part sans la fiche |
 | | `max_age_min` | Âge au-delà duquel un call n'est plus envoyé (30) |
 | | `min_position_usd` | Ne relayer que les calls où le caller a mis au moins cette somme (0 : tous) |
+| `[live]` | `enabled` | `true` : le bot écoute le canal direct de pump.fun et relève le flux à l'instant où un caller suivi a peut-être fait un call, **quand ce canal est rapide** (voir « Limites à connaître ») |
+| | `idle_s` | Canal rapide : relevé de fond du flux, pour rattraper un call que le canal aurait manqué (20 ; entre `interval_s` et 30) |
+| | `rpc_url` | RPC Solana qui dit quels callers suivis détiennent un token (lecture seule). Une adresse avec clé se met dans `.env` (`SOLANA_RPC_URL`) |
 | `[message]` | `links` | Les liens sous chaque message ; `{mint}` est remplacé par l'adresse du token |
 | | `x2_time` | `true` : sous le nom du caller, le temps que mettent d'habitude ses calls à faire x2 (médiane, mesurée par le bot) |
 | | `x2_dip` | `true` : dessous, de combien baissent d'habitude les calls sous le prix du call avant de faire x2 : une ligne pour ce caller, une pour tous les callers (médiane, mesurée par le bot, voir « Ce que valent ces chiffres ») |
@@ -292,6 +295,14 @@ affiché de cette façon est considéré comme traité et ne sera pas envoyé en
 - **Vitesse.** Un call est vu en moyenne après la moitié de `interval_s` (3,75 s à 7,5 s), plus le
   temps de publication de pump.fun (moins d'une seconde). Pendant le jugement de la liste des
   callers, le flux passe avant : deux relevés pour une requête de statistiques.
+- **Canal direct (`[live]`).** pump.fun pousse lui-même la tête du flux des calls sur un canal que le
+  bot peut écouter sans faire de requête. Ce canal donne le token d'un call, pas son auteur : le bot
+  regarde sur la blockchain si un caller suivi détient ce token et, si oui, relève le flux tout de
+  suite. **Son rythme change, et c'est pump.fun qui le règle** : le 10 octobre 2026 il a envoyé un
+  message toutes les 2 s (un call annoncé 1,1 s après sa publication), puis, une heure plus tard, un
+  toutes les 15 s, ce qui est plus lent que le relevé. Le bot ne s'y fie que lorsqu'il est rapide ;
+  le reste du temps rien ne change. Le journal dit chaque heure combien de temps il a été rapide, et
+  `live.bat` montre ce qu'il vaut à l'instant. Accès non officiel, que pump.fun peut fermer.
 - **Calls sans position.** Le flux lu par le bot ne contient que les calls dont l'auteur
   détient le token. Un call publié sans position n'est pas vu.
 - **Solana uniquement.** Les calls sur d'autres chaînes ne sont pas relayés.
@@ -318,6 +329,7 @@ pumpfun-calls-bot/
 ├── channels.bat       # donne l'identifiant d'un channel privé
 ├── image.bat          # aperçu de l'image envoyée aux gros paliers (rien n'est envoyé)
 ├── video.bat          # aperçu de la vidéo envoyée aux gros paliers si [alerts] video (rien n'est envoyé)
+├── live.bat           # écoute le canal direct de pump.fun 2 minutes et dit s'il est rapide (rien n'est envoyé)
 ├── run.py             # point d'entrée
 ├── config.toml        # sélection, alertes, cadence, liens
 ├── .env               # token du bot et channel (jamais partagé)
@@ -325,6 +337,8 @@ pumpfun-calls-bot/
 │   ├── bot.py         # les boucles : sélection, relais des calls, paliers
 │   ├── selection.py   # la règle « bon caller »
 │   ├── pumpfun.py     # lecture de pump.fun : flux des calls, classement, statistiques
+│   ├── live.py        # canal direct de pump.fun : les nouveaux calls annoncés sans les demander
+│   ├── holders.py     # quels callers suivis détiennent un token (lecture de la blockchain, sans clé)
 │   ├── prices.py      # prix actuels des tokens suivis (DexScreener, Jupiter)
 │   ├── tokens.py      # fiche du token d'un call (Jupiter, DexScreener en secours)
 │   ├── market.py      # nom, logo et bougies d'un token (GeckoTerminal), pour l'image d'un call

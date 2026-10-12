@@ -3,8 +3,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from callsbot.bot import SAFE_INTERVAL_S, Bot
-from callsbot.config import Account, Alerts, Config, Selection
+from callsbot.bot import AWAIT_MAX_S, LIVE_STATS_GAP_S, SAFE_INTERVAL_S, Bot
+from callsbot.config import Account, Alerts, Config, Live, Selection
+from callsbot.holders import HoldersError
+from callsbot.live import HeadRow
 from callsbot.pumpfun import ApiError, Callout, Caller, CallerStats, PumpFun, RateLimited
 from callsbot.store import REJECTED, SENT, SHOWN, TOO_OLD, Store
 from callsbot.telegram import SendError
@@ -789,6 +791,237 @@ class MilestoneTest(BotCase):
         self.now += 73 * 3600
         self.prices.values = {"MintA111pump": 0.0100}
         self.assertEqual(await self.bot.check_milestones(), 0)
+
+
+class FakeLive:
+    """Canal direct factice : `is_fast` dit s'il est en régime rapide (le seul où le bot s'y fie)."""
+
+    def __init__(self):
+        self.is_fast = True
+        self.fast_s = 0.0
+
+    def fast(self):
+        return self.is_fast
+
+
+class FakeHolders:
+    """Fausse blockchain : `pairs` = les (wallet, token) détenus."""
+
+    def __init__(self):
+        self.pairs: set[tuple[str, str]] = set()
+        self.error: HoldersError | None = None
+        self.asked: list[tuple[list[str], list[str]]] = []
+
+    async def held(self, wallets, mints):
+        self.asked.append((list(wallets), list(mints)))
+        if self.error:
+            raise self.error
+        return {(w, m) for w, m in self.pairs if w in wallets and m in mints}
+
+
+def announced(callout_id: str, age_s: float, mint: str = "MintB222pump", cost: float | None = 50.0, flagged=False) -> HeadRow:
+    return HeadRow(callout_id, mint, NOW - age_s, cost, flagged)
+
+
+class LiveTest(BotCase):
+    """Le canal direct dit QUAND relever le flux ; c'est toujours le flux qui dit l'auteur et qui fait relayer."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg.live = Live(enabled=True, idle_s=20.0)
+        self.steady = 0.0
+        self.live, self.holders = FakeLive(), FakeHolders()
+        self.bot = Bot(
+            self.cfg, self.pump, FakeTokens(), self.prices, self.sender, self.store, clock=lambda: self.now,
+            live=self.live, holders=self.holders, steady=lambda: self.steady,
+        )
+
+    async def test_call_on_a_token_held_by_a_followed_caller_is_fetched_at_once(self):
+        await self.ready()
+        self.assertFalse(self.bot.turn_due())  # rien à demander à pump.fun pour l'instant
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("nouveau", 1.2), announced("autre", 0.4, mint="MintC333pump")])
+        self.assertEqual(list(self.bot.awaited), ["nouveau"])
+        self.assertTrue(self.bot.turn_due())
+        # Une seule requête à la blockchain pour tous les calls du message
+        self.assertEqual(self.holders.asked, [([GOOD.wallet], ["MintB222pump", "MintC333pump"])])
+        self.pump.pages = [[call("autre", 0.4, BAD, mint="MintC333pump"), call("nouveau", 1.2, mint="MintB222pump"), call("ancien", 3600)]]
+        with self.assertLogs("bot", "INFO") as logs:
+            self.assertEqual(await self.bot.poll_feed(), 1)
+        self.assertIn("sent 1.2 s after it was published (live channel)", "\n".join(logs.output))
+        self.assertEqual((self.bot.awaited, self.bot.live_hits, self.bot.live_alarms), ({}, 1, 1))
+        self.assertFalse(self.bot.turn_due())
+
+    async def test_token_held_by_no_followed_caller_changes_nothing(self):
+        await self.ready()
+        self.holders.pairs = {(BAD.wallet, "MintB222pump")}  # un caller non retenu : son wallet n'est pas regardé
+        await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        self.assertEqual(self.bot.awaited, {})
+        self.assertFalse(self.bot.turn_due())
+
+    async def test_false_alarm_never_publishes_anything(self):
+        """Le caller suivi détient le token, mais le call est de quelqu'un d'autre : un relevé pour rien, aucun message."""
+        await self.ready()
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("pas-de-lui", 1.0)])
+        self.pump.pages = [[call("pas-de-lui", 1.0, BAD, mint="MintB222pump"), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual((self.sender.sent, self.bot.awaited, self.bot.live_hits), ([], {}, 0))
+
+    async def test_token_this_caller_already_called_is_someone_elses_call(self):
+        await self.ready()
+        self.pump.pages = [[call("le-sien", 30, mint="MintB222pump"), call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        self.now += 60
+        await self.bot.on_head(NOW + 60, [HeadRow("un-autre", "MintB222pump", NOW + 59)])
+        self.assertEqual(self.bot.awaited, {})  # un seul call par personne et par token : celui-ci n'est pas de lui
+
+    async def test_pinned_accounts_are_watched_too(self):
+        self.cfg.accounts = [PINNED]
+        self.bot.pinned = {PINNED.wallet: PINNED}
+        await self.ready()
+        self.holders.pairs = {(PINNED.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        self.assertEqual(self.holders.asked[0][0], [GOOD.wallet, PINNED.wallet])
+        self.assertIn("nouveau", self.bot.awaited)
+
+    async def test_blockchain_failure_falls_back_to_polling(self):
+        await self.ready()
+        self.holders.error = HoldersError("the Solana RPC is unreachable (TimeoutError)")
+        with self.assertLogs("bot", "WARNING") as logs:
+            await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        # Dans le doute, on relève : le pire cas est le rythme d'avant, jamais un call manqué
+        self.assertIn("nouveau", self.bot.awaited)
+        self.assertIn("cannot tell who holds", logs.output[0])
+
+    async def test_calls_already_read_hidden_or_too_small_are_not_checked(self):
+        self.cfg.min_position_usd = 20.0
+        await self.ready()  # le flux a été relevé jusqu'au call « ancien » (il y a une heure)
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        rows = [announced("deja-lu", 3600), announced("masque", 1.0, flagged=True), announced("petit", 1.0, cost=5.0)]
+        await self.bot.on_head(NOW, rows)
+        self.assertEqual((self.holders.asked, self.bot.awaited), ([], {}))
+        # Le même call n'est examiné qu'une fois, même s'il revient dans dix messages
+        await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        self.assertEqual(len(self.holders.asked), 1)
+
+    async def test_slow_or_silent_channel_is_ignored(self):
+        await self.ready()
+        self.live.is_fast = False
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("nouveau", 14.0)])
+        self.assertEqual((self.holders.asked, self.bot.awaited), ([], {}))
+        self.assertFalse(self.bot.live_on())
+        # Le relevé repart aussitôt, à l'intervalle habituel : rien n'attend
+        await asyncio.wait_for(self.bot.wait_turn(tick_s=60), 1)
+
+    async def test_live_channel_needs_someone_to_follow_and_a_started_feed(self):
+        self.assertFalse(self.bot.live_on())  # premier lancement : personne à suivre, flux jamais relevé
+        await self.select()
+        self.assertFalse(self.bot.live_on())
+        self.pump.pages = [[call("ancien", 3600)]]
+        await self.bot.poll_feed()
+        self.assertTrue(self.bot.live_on())
+
+    async def test_call_shown_late_under_a_newer_one_is_still_relayed(self):
+        """Le site le dit lui-même : un call peut paraître dans le flux après un call créé plus tard."""
+        await self.ready()
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("tardif", 3.0)])
+        # Le relevé part, mais le flux ne montre pas encore ce call : seulement un call plus récent, d'un autre
+        self.pump.pages = [[call("recent", 1.0, BAD), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 0)
+        self.assertEqual(float(self.store.get("feed_head")), NOW - 1.0)
+        self.assertIn("tardif", self.bot.awaited)
+        self.assertTrue(self.bot.turn_due())  # toujours attendu : le relevé repart dès que pump.fun le permet
+        self.pump.pages = [[call("recent", 1.0, BAD), call("tardif", 3.0, mint="MintB222pump"), call("ancien", 3600)]]
+        self.assertEqual(await self.bot.poll_feed(), 1)
+        self.assertEqual(float(self.store.get("feed_head")), NOW - 1.0)  # le repère du flux ne recule pas
+        self.assertEqual(await self.bot.poll_feed(), 0)  # et il n'est pas relayé deux fois
+
+    async def test_awaited_call_is_given_up_after_a_while(self):
+        await self.ready()
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("jamais-vu", 1.0)])
+        self.now += AWAIT_MAX_S - 2  # le call a 29 s : on le cherche encore
+        self.bot.forget_stale()
+        self.assertIn("jamais-vu", self.bot.awaited)
+        self.now += 2
+        self.bot.forget_stale()
+        self.assertEqual(self.bot.awaited, {})
+
+    async def test_background_poll_comes_back_every_idle_s(self):
+        await self.ready()
+        self.steady += 19
+        self.assertFalse(self.bot.turn_due())
+        self.steady += 1
+        self.assertTrue(self.bot.turn_due())  # le filet : un call que le canal aurait manqué est pris ici
+        self.pump.pages = [[call("manque", 10), call("ancien", 3600)]]
+        with self.assertLogs("bot", "INFO") as logs:
+            await self.bot.step()
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertNotIn("live channel", "\n".join(logs.output))
+        self.assertFalse(self.bot.turn_due())
+
+    async def test_failed_send_is_retried_without_waiting(self):
+        await self.ready()
+        self.pump.pages = [[call("nouveau", 10), call("ancien", 3600)]]
+        self.sender.error = SendError("Telegram unreachable")
+        with self.assertLogs("bot", "WARNING"):
+            await self.bot.poll_feed()
+        self.assertTrue(self.bot.turn_due())
+
+    async def test_statistics_only_fill_the_gaps(self):
+        await self.ready()
+        self.bot.queue.extend([GOOD, BAD])
+        self.pump.log.clear()
+        self.assertTrue(self.bot.turn_due())  # une première requête de statistiques peut partir
+        await self.bot.step()
+        self.assertEqual(self.pump.log, ["stats"])
+        self.assertFalse(self.bot.turn_due())  # ensuite ni le flux ni les statistiques ne sont dus
+        self.steady += 15
+        self.assertFalse(self.bot.turn_due())
+        self.steady += 6  # le relevé de fond est dû (21 s)
+        await self.bot.step()
+        self.assertEqual(self.pump.log, ["stats", "flux"])
+        self.assertFalse(self.bot.turn_due())
+        self.steady += LIVE_STATS_GAP_S - 21  # 30 s après la requête de statistiques : la suivante est due
+        self.assertTrue(self.bot.turn_due())
+        await self.bot.step()
+        self.assertEqual(self.pump.log, ["stats", "flux", "stats"])
+        self.assertFalse(self.bot.turn_due())
+        # Un call attendu passe devant les statistiques, même si elles sont dues
+        self.steady += LIVE_STATS_GAP_S
+        self.bot.awaited["nouveau"] = NOW
+        await self.bot.step()
+        self.assertEqual(self.pump.log, ["stats", "flux", "stats", "flux"])
+
+    async def test_wait_turn_wakes_up_the_moment_a_call_is_announced(self):
+        await self.ready()
+        waiting = asyncio.create_task(self.bot.wait_turn(tick_s=30))
+        await asyncio.sleep(0.05)
+        self.assertFalse(waiting.done())  # rien à faire : le relevé attend
+        self.holders.pairs = {(GOOD.wallet, "MintB222pump")}
+        await self.bot.on_head(NOW, [announced("nouveau", 1.0)])
+        await asyncio.wait_for(waiting, 1)  # réveillé tout de suite, sans attendre les 30 s
+
+    async def test_wait_turn_stops_waiting_when_the_channel_slows_down(self):
+        await self.ready()
+        waiting = asyncio.create_task(self.bot.wait_turn(tick_s=0.05))
+        await asyncio.sleep(0.02)
+        self.assertFalse(waiting.done())
+        self.live.is_fast = False
+        await asyncio.wait_for(waiting, 1)
+
+    async def test_without_live_channel_nothing_waits(self):
+        bot = self.make_bot()  # sans canal direct : le bot d'avant
+        await self.select(bot)
+        await asyncio.wait_for(bot.wait_turn(tick_s=60), 1)
+        self.assertFalse(bot.live_on())
+        await bot.on_head(NOW, [announced("nouveau", 1.0)])
+        self.assertEqual(bot.awaited, {})
 
 
 if __name__ == "__main__":

@@ -98,5 +98,17 @@ class DipTest(unittest.TestCase):
         self.assertEqual(self.store.x2_dips(), [])
 
 
+class CalledTest(unittest.TestCase):
+    def test_a_wallet_has_called_a_token_once_any_call_is_recorded(self):
+        store = Store(":memory:")
+        self.addCleanup(store.close)
+        self.assertFalse(store.called("wallet-1", "mint-1"))
+        callout = Callout("c1", "wallet-1", "mint-1", 100.0, "", None, 0.001, None, user_id="u1")
+        store.record(callout, "cupsey", TOO_OLD, 130.0)  # même non relayé, le call existe : le suivant n'est pas de lui
+        self.assertTrue(store.called("wallet-1", "mint-1"))
+        self.assertFalse(store.called("wallet-1", "mint-2"))
+        self.assertFalse(store.called("wallet-2", "mint-1"))
+
+
 if __name__ == "__main__":
     unittest.main()
