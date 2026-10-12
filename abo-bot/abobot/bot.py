@@ -37,7 +37,7 @@ MAX_TX_ATTEMPTS = 20
 # Anciens noms français des commandes, toujours acceptés : nom reçu -> nom principal (anglais)
 COMMAND_ALIASES = {
     "/payer": "/pay", "/abonnement": "/subscription", "/prix": "/price", "/abonnes": "/members",
-    "/offrir": "/gift", "/retirer": "/remove", "/etat": "/status", "/aide": "/help",
+    "/offrir": "/gift", "/retirer": "/remove", "/etat": "/status", "/aide": "/help", "/scanner": "/scan",
 }
 
 
@@ -424,7 +424,7 @@ class Bot:
             await self.send_plans(user)
         elif command == "/id":
             await self.dm(user["id"], f"Your Telegram ID: <code>{user['id']}</code>")
-        elif command in ("/members", "/gift", "/remove", "/callers", "/stats", "/status", "/help"):
+        elif command in ("/members", "/gift", "/remove", "/callers", "/stats", "/status", "/scan", "/help"):
             await self.refresh_admins()
             if user["id"] in self.admins:
                 await self.admin_command(user["id"], command, arg.split())
@@ -455,6 +455,7 @@ class Bot:
             "/callers: how many callers are followed, and which ones\n"
             "/stats: calls relayed, observed x2 rate, subscribers\n"
             "/status: is the calls bot running?\n"
+            "/scan: rescan the caller ranking now (25 to 50 min)\n"
             "/help: this list\n\n"
             "I notify you here on every payment."
         )
@@ -473,6 +474,9 @@ class Bot:
             return
         if command in ("/callers", "/stats", "/status"):
             await self.dm(admin_id, self.calls_report(command, now))
+            return
+        if command == "/scan":
+            await self.dm(admin_id, self.scan_text(now))
             return
         m = self.find(args[0]) if args else None
         if m is None:
@@ -512,6 +516,26 @@ class Bot:
             return self.health_text(now)
         except CallsDbError as e:
             return f"⚠️ {html.escape(str(e), quote=False)}"
+
+    def scan_text(self, now: float) -> str:
+        """/scan : demande au bot des calls de relire le classement et de rejuger les callers, sans attendre son prochain tour."""
+        try:
+            waiting = callsinfo.request_scan(self.cfg.calls_db_path, now)
+        except CallsDbError as e:
+            return f"⚠️ {html.escape(str(e), quote=False)}"
+        if waiting is None:
+            return (
+                "🔎 <b>Caller scan requested.</b>\n"
+                "The calls bot rereads the pump.fun ranking and judges every caller again: 25 to 50 minutes. "
+                "Callers added or removed are announced as usual, then a summary of the list when it is done.\n"
+                "Calls keep being relayed meanwhile. Nothing starts if the calls bot is stopped: /status"
+            )
+        if waiting > callsinfo.SCAN_STUCK_S:
+            return (
+                f"⚠️ A scan was requested {fmt_left(waiting)} ago and the calls bot has not picked it up: "
+                "it is probably stopped (/status). The scan will start when it runs again."
+            )
+        return "🔎 A scan was just requested: the calls bot is about to start it."
 
     def callers_text(self, now: float, shown: int = 15) -> str:
         settings = callsinfo.calls_settings(self.cfg.calls_db_path)

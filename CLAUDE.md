@@ -156,6 +156,9 @@ sous le nom `username`. Le compte « 1 sur N » est gardé dans `meta` (clés `d
 4. Les ajouts et retraits sont **annoncés aux administrateurs du channel, en message privé** (➕ / ➖), plus dans le channel (`[selection] announce` :
    `"admins"` par défaut, `"channel"`, `"off"`). Un résumé est envoyé la première fois seulement. Un administrateur qui n'a jamais fait `/start` au bot ne reçoit rien.
 5. **La liste se met à jour toute seule**, sans intervention. Un caller retiré revient de lui-même s'il remplit de nouveau les critères.
+6. **Scan manuel** : la commande `/scan` (administrateurs, en privé) relance la sélection tout de suite. C'est `abo-bot` qui la reçoit : il pose le fichier
+   `pumpfun-calls-bot/data/scan.request` (`SCAN_REQUEST`), que le bot des calls prend à son tour suivant (`Bot.scan_requested`, `accept_scan`) : il le supprime,
+   relit le classement et rejuge chaque caller **au rythme habituel** (aucune requête de plus par minute : la règle 4 tient), puis envoie un bilan de la liste.
 
 ### Priorité du flux
 Pendant le jugement de la liste (25 à 40 min), le flux passe avant les statistiques : 2 relevés du flux pour 1 requête de statistiques
@@ -190,11 +193,11 @@ tests/                  unittest avec faux Telegram et faux RPC
   posé sur la dernière transaction, donc l'historique du wallet ne règle aucune commande. « L'expéditeur » d'un paiement = le premier compte de la
   transaction (celui qui paie les frais).
 - **Administrateurs du groupe** : jamais exclus, ne paient pas. Ils commandent le bot en privé : `/members`, `/gift`, `/remove`, et
-  `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/status` (le bot des calls tourne-t-il ?), `/help`
+  `/callers` (callers suivis), `/stats` (calls relayés, taux de x2, abonnés), `/status` (le bot des calls tourne-t-il ?), `/scan` (rescanner les callers maintenant), `/help`
   (les anciens noms français `/abonnes`, `/offrir`, `/retirer`, `/etat`, `/aide` marchent toujours : `COMMAND_ALIASES` dans `abobot/bot.py`). **C'est `abo-bot` qui répond**,
   car c'est le seul à lire les messages privés (les deux bots partagent le même bot Telegram). Pour `/callers`, `/stats` et `/status`, il lit
   `pumpfun-calls-bot/data/callers.db` **en lecture seule** (`[calls_bot] db_path`) et son `config.toml` (seuil `min_x2_pct`, `refresh_hours`) : un caller n'est compté
-  comme suivi que s'il est retenu **et** au-dessus du seuil actuel, comme le fait `Bot.reload_good` du bot des calls (la base garde « retenu » jusqu'à la prochaine sélection). Ne jamais écrire dans cette base depuis `abo-bot`. Si la structure
+  comme suivi que s'il est retenu **et** au-dessus du seuil actuel, comme le fait `Bot.reload_good` du bot des calls (la base garde « retenu » jusqu'à la prochaine sélection). Ne jamais écrire dans cette base depuis `abo-bot` (`/scan` pose un fichier à part, `data/scan.request`, à côté de la base : c'est la seule chose qu'`abo-bot` écrit chez le bot des calls). Si la structure
   des tables `callers`, `calls`, `meta` change dans `pumpfun-calls-bot/callsbot/store.py`, adapte `abobot/callsinfo.py` (le test `test_commandes.py` le signale).
 - **Le propriétaire du groupe est prévenu en privé** à chaque paiement ; il doit avoir ouvert le bot une fois (`/start`).
 - Les paiements en **SOL uniquement** sont vus (pas les USDC).
@@ -283,6 +286,7 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **2026-10-05** : copie d'un call sur 3 du caller « ely » vers un salon Discord, sous le nom de zig, en option (`[discord]`, désactivée par défaut), branche `zig/discord-signaux`.
 - **2026-10-05** : baisse habituelle avant le x2 dans chaque call (`[message] x2_dip`, activée par défaut, colonne `calls.low_multiple`), branche `zig/baisse-avant-x2`.
 - **2026-10-12** : chances de x5 / x10 / x20 de chaque call, qui s'étalonnent seules (`[message] odds`), branche `valentin/score-chances`. Fusionnée le même jour dans `zig/fusion-octobre` avec le canal direct et le second avis des paliers : ligne traduite en anglais et **désactivée par défaut** (jamais vue dans le vrai channel, modèle peu discriminant). Éteinte, rien n'est enregistré ni étalonné.
+- **2026-10-12** : scan manuel des callers par la commande `/scan` (branche `zig/scan-manuel`) : `abo-bot` pose un fichier de demande, le bot des calls le prend.
 - **Choix volontaires (ne pas « corriger » sans en parler)** : « x2 » reste mesuré depuis le prix du call (on relaie des calls de personnes qui marchent, on
   ne promet pas de x2) ; `min_calls` reste à 5 sur 7 jours ; l'essai avec dépôt est désactivé par défaut ; les alertes de paliers ne sont pas accélérées (prix DexScreener
   toutes les 30 s) ; la vidéo des paliers est désactivée par défaut et montre le vrai parcours du prix, baisses comprises ;

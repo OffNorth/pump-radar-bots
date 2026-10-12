@@ -73,6 +73,30 @@ class Health:
     selection_ts: float | None
     followed: int
 
+# Fichier de demande de scan manuel des callers, posé à côté de la base du bot des calls (même nom que SCAN_REQUEST
+# dans pumpfun-calls-bot/callsbot/bot.py). C'est la SEULE chose qu'abo-bot écrit chez le bot des calls : un fichier
+# à part, que le bot des calls supprime en le prenant. La base, elle, reste en lecture seule.
+SCAN_REQUEST = "scan.request"
+# Au-delà de cet âge (secondes), une demande encore là veut dire que le bot des calls ne l'a pas prise (arrêté ?)
+SCAN_STUCK_S = 120.0
+
+
+def request_scan(db_path: Path, now: float) -> float | None:
+    """
+    Demande au bot des calls de rescanner les callers. Renvoie None si la demande vient d'être posée, sinon l'âge en
+    secondes de celle qui attend déjà. Dossier du bot des calls introuvable ou non inscriptible : CallsDbError.
+    """
+    path = db_path.resolve().parent / SCAN_REQUEST
+    try:
+        if path.exists():
+            return max(0.0, now - float(path.read_text(encoding="utf-8").strip() or 0))
+        path.write_text(f"{now:.0f}", encoding="utf-8")
+    except (OSError, ValueError) as e:
+        raise CallsDbError(
+            f"Cannot leave the scan request for the calls bot ({type(e).__name__}): check the [calls_bot] db_path setting in config.toml."
+        ) from None
+    return None
+
 
 def _open(path: Path) -> sqlite3.Connection:
     if not path.exists():

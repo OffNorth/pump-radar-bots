@@ -22,7 +22,7 @@ import time
 
 import aiohttp
 
-from callsbot.bot import Bot
+from callsbot.bot import SCAN_REQUEST, Bot
 from callsbot.config import Config, ConfigError, load_config
 from callsbot.discord import Discord, Mirror
 from callsbot.holders import Holders, HoldersError
@@ -199,6 +199,8 @@ async def run_bot(cfg: Config, console: bool) -> int:
                 cfg, pump, tokens, Prices(session), sender, store, dry=dry, cards=cards, mirror=mirror,
                 holders=Holders(session, cfg.live.rpc_url) if cfg.live.enabled else None,
             )
+            # Scan manuel : la commande /scan d'abo-bot pose ce fichier à côté de la base, le bot le prend au tour suivant
+            bot.scan_request = cfg.db_path.parent / SCAN_REQUEST
             if cfg.live.enabled:
                 # Le canal direct remet ce qu'il reçoit au bot ; le sujet à écouter est celui que donne le flux
                 bot.live = LiveFeed(session, bot.on_head, lambda: pump.live_subject)

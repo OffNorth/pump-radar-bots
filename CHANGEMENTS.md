@@ -22,6 +22,25 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-10-12 : scan manuel des callers depuis Telegram (commande `/scan`)
+
+- **Branche :** `zig/scan-manuel` (partie de `zig/fusion-octobre`). **Auteur :** zig, avec Claude. **Bots concernés :** les deux.
+- **Pourquoi :** la liste des bons callers n'était refaite que toutes les `refresh_hours` heures. zig voulait pouvoir la relancer à la main, depuis le bot.
+- **Ce qui change :** un administrateur écrit `/scan` au bot, en privé (`/scanner` marche aussi). Le bot répond que le scan est demandé ; le bot des calls relit
+  le classement et rejuge chaque caller (25 à 50 minutes), annonce les entrées et sorties comme d'habitude (➕ / ➖), puis envoie **un bilan de la liste à la fin**
+  (au même endroit que les annonces : `[selection] announce`). Les calls continuent d'être relayés pendant ce temps.
+- **Comment ça marche :** c'est `abo-bot` qui lit les messages privés, et il n'a pas le droit d'écrire dans la base du bot des calls. Il pose donc un fichier,
+  `pumpfun-calls-bot/data/scan.request`. Le bot des calls le voit à son tour suivant, le supprime (une demande = un scan) et démarre la sélection.
+  Une demande pendant une sélection déjà en cours ne la relance pas : c'est elle qui y répond. Si le classement ne peut pas être lu, la demande reste et est retentée.
+- **Aucune requête de plus par minute :** le scan passe par le même point que tout le reste (`interval_s`, 7,5 s au moins). Il ne peut pas provoquer de blocage
+  de pump.fun par lui-même. Lancer `/scan` dix fois de suite ne lance qu'un scan.
+- **À la main, sans Telegram :** créer un fichier vide `scan.request` dans `pumpfun-calls-bot/data/` fait la même chose.
+- **Annuler :** supprimer le fichier `scan.request` s'il attend encore ; sinon, « Revert » de la pull request.
+- **Si le bot des calls est arrêté :** la demande attend ; un second `/scan` plus de 2 minutes après le dit. Le scan part au redémarrage.
+- **Vérifié :** tests (297 pour `pumpfun-calls-bot`, 68 pour `abo-bot`).
+
+---
+
 ## 2026-10-12 : fusion du canal direct, du second avis des paliers et des chances par call
 
 - **Branche :** `zig/fusion-octobre` = `zig/flux-direct` + `zig/garde-fou-prix` + `valentin/score-chances`. **Auteur :** zig, avec Claude.

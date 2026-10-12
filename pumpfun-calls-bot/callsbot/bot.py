@@ -61,6 +61,11 @@ HEAD_SEEN_MAX = 2000
 # finirait par être crue à la première panne passagère de l'autre (un call est relevé 8 640 fois en 72 h).
 DOUBT_S = 1800.0
 
+# Scan manuel de la liste des callers : nom du fichier de demande, posé dans data/ à côté de callers.db par la
+# commande /scan d'abo-bot (c'est lui qui lit les messages privés, et il n'écrit jamais dans la base : il pose ce
+# fichier). Le bot des calls le voit au tour suivant, le supprime et relit le classement sans attendre refresh_hours.
+SCAN_REQUEST = "scan.request"
+
 
 class Bot:
     def __init__(
@@ -96,6 +101,9 @@ class Bot:
         self.sent = 0
         self.alerts = 0
         self.queue: deque[Caller] = deque()  # callers du classement qui attendent d'être jugés
+        # Fichier de demande de scan manuel (SCAN_REQUEST dans data/), posé par run.py ; None : pas de scan manuel (tests)
+        self.scan_request = None
+        self.manual_scan = False  # la sélection en cours répond à une demande : un bilan est envoyé à la fin
         self.examined = 0
         self.pending: list[Callout] = []  # calls dont l'envoi a échoué, à retenter
         self.pinned = {account.wallet: account for account in cfg.accounts}
@@ -164,9 +172,29 @@ class Bot:
 
     # --- sélection des bons callers ----------------------------------------------------
 
+    def scan_requested(self) -> bool:
+        """Une demande de scan manuel attend-elle (fichier posé par la commande /scan d'abo-bot) ?"""
+        return self.scan_request is not None and self.scan_request.exists()
+
+    def accept_scan(self):
+        """
+        Prend la demande de scan manuel : le fichier est supprimé (une demande = un scan) et la sélection qui démarre,
+        ou celle déjà en cours, se terminera par un bilan. Fichier impossible à supprimer : le scan manuel est coupé
+        jusqu'au redémarrage, sinon le bot relirait le classement sans fin.
+        """
+        try:
+            self.scan_request.unlink(missing_ok=True)
+        except OSError as e:
+            self._warn(f"Manual scan request could not be cleared ({type(e).__name__}): manual scans are off until restart")
+            self.scan_request = None
+        self.manual_scan = True
+        log.info("Manual scan of the callers requested from Telegram")
+
     def selection_due(self) -> bool:
         if not self.cfg.selection.enabled or self.queue:
             return False
+        if self.scan_requested():
+            return True  # demande manuelle : sans attendre refresh_hours
         last = float(self.store.get("selection_ts") or 0)
         return self.clock() - last >= self.cfg.selection.refresh_hours * 3600
 
@@ -175,6 +203,8 @@ class Bot:
         callers = await self.pump.top_callers(self.cfg.selection.top)
         if not callers:
             raise ApiError("caller ranking is empty")
+        if self.scan_requested():
+            self.accept_scan()  # prise seulement une fois le classement lu : en cas de panne, la demande reste
         dropped = self.store.drop_missing({c.user_id for c in callers}, self.clock())
         self.reload_good()
         for row in dropped:
@@ -218,6 +248,10 @@ class Bot:
             # La première fois, un seul message résume la liste au lieu d'une annonce par caller
             await self.announce(format_selection(good, self.examined, self.cfg.selection))
             self.store.set("selection_announced", 1)
+        elif self.manual_scan:
+            # Scan demandé à la main : le bilan dit qu'il est fini, même si aucun caller n'est entré ni sorti
+            await self.announce(format_selection(good, self.examined, self.cfg.selection))
+        self.manual_scan = False
 
     # --- relais des calls --------------------------------------------------------------
 
@@ -604,6 +638,14 @@ class Bot:
         if self.selection_due():
             await self.start_selection()
             return
+        if self.scan_requested():
+            if self.queue:
+                self.accept_scan()  # une sélection tourne déjà : c'est elle qui répond à la demande
+            else:
+                # Sélection désactivée ([selection] enabled = false) : la demande ne peut pas être servie
+                self._warn("Manual scan requested but the caller selection is disabled ([selection] enabled)")
+                self.accept_scan()
+                self.manual_scan = False
         if self.live_on():
             # Canal direct : le flux part dès qu'il a une raison (call attendu, envoi à retenter, relevé de fond dû) ;
             # les statistiques n'occupent que les creux

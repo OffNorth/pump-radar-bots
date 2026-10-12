@@ -202,6 +202,29 @@ class CommandesTest(unittest.IsolatedAsyncioTestCase):
         for command in ("/callers", "/stats", "/status"):
             self.assertEqual(await self.ask(command, user=ALICE), "", command)
 
+    # --- /scan ---
+
+    async def test_scan_leaves_a_request_for_the_calls_bot_and_never_touches_its_database(self):
+        request = self.path.parent / callsinfo.SCAN_REQUEST
+        before = self.path.read_bytes()
+        self.assertIn("Caller scan requested", await self.ask("/scan"))
+        self.assertTrue(request.exists())
+        self.assertEqual(self.path.read_bytes(), before)  # la base du bot des calls n'est pas modifiée
+        # une seconde demande pendant que la première attend : rien de plus, et on le dit
+        self.assertIn("just requested", await self.ask("/scanner"))
+        self.clock += 600
+        self.assertIn("has not picked it up", await self.ask("/scan"))  # le bot des calls est sans doute arrêté
+        request.unlink()  # le bot des calls a pris la demande
+        self.assertIn("Caller scan requested", await self.ask("/scan"))
+
+    async def test_scan_is_for_admins_only(self):
+        self.assertEqual(await self.ask("/scan", user=ALICE), "")
+        self.assertFalse((self.path.parent / callsinfo.SCAN_REQUEST).exists())
+
+    async def test_scan_without_the_calls_bot_folder_gives_a_clear_message(self):
+        self.cfg.calls_db_path = Path(self.folder.name) / "absent" / "callers.db"
+        self.assertIn("Cannot leave the scan request", await self.ask("/scan"))
+
     async def test_missing_database_gives_a_clear_message(self):
         self.cfg.calls_db_path = Path(self.folder.name) / "absent.db"
         for command in ("/callers", "/stats", "/status"):
