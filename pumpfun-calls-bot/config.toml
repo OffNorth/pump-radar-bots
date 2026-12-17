@@ -209,6 +209,29 @@ avatar_url = ""
 # Dernière ligne ajoutée à chaque message, par exemple le lien du bot Telegram. Vide : aucune.
 footer = ""
 
+# Analyse de chaque call par un agent IA sur WhatsApp (callsbot/agent.py). Le call part sur Telegram
+# comme d'habitude, sans attendre ; juste après, la question ci-dessous est posée à l'agent par
+# l'extension Chrome du dossier whatsapp-agent/ (WhatsApp Web ouvert et connecté dans Chrome), et sa
+# réponse est publiée dans le channel EN RÉPONSE au call, sous le titre « AI take » avec la mention
+# « Automatic AI opinion, not financial advice. » (fixe : le bot ne peut pas vérifier ce que dit l'agent).
+# Il faut aussi [extension] enabled = true : les questions passent par la même boîte de réception (port 8790).
+# Le token Telegram reste dans le bot : l'extension ne l'a jamais.
+[agent]
+# true : chaque call relayé est posé à l'agent. false : rien n'est posé (la file reste vide).
+enabled = true
+# Question tapée dans WhatsApp. Variables : {name} {symbol} {mint} {mcap} (market cap, déjà avec $)
+# {caller} {dex} {pump} (liens DexScreener et pump.fun). {mint} est obligatoire. Les retours à la
+# ligne deviennent des espaces (dans WhatsApp, Entrée envoie). La réponse est publiée telle quelle :
+# demande-la en anglais, comme le reste du channel.
+template = "New Solana memecoin call: {name} (${symbol}), market cap {mcap}. CA: {mint}. Give a short analysis in English, 5 lines max."
+# Un call que l'extension n'a pas encore pris après ce délai (minutes) n'est plus posé : une analyse
+# qui arrive longtemps après le call ne sert plus. 1 à 60. Défaut 5.
+max_age_min = 5
+# Questions posées à l'agent par heure, au plus (1 à 120). Le bot relaie environ 20 calls par heure.
+max_per_hour = 30
+# Longueur maximale de la réponse publiée, en caractères (100 à 3500) : au-delà elle est coupée par « … ».
+max_chars = 1500
+
 # Comptes toujours suivis, quelle que soit leur réussite (facultatif). Retire les "#"
 # pour en ajouter un ; wallet est l'adresse du profil pump.fun.
 # [[accounts]]

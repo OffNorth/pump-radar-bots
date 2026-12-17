@@ -22,6 +22,72 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-12-17 : analyse de chaque call par un agent IA sur WhatsApp (`[agent]`, désactivée par défaut)
+
+**Ce qui change.** Demande de zig : brancher l'agent IA de Paff4 (OffNorth/Paff4) sur les calls, avec ses réponses **dans le
+channel payant**. Chaque call relayé est posé à l'agent sur WhatsApp, et sa réponse est publiée **en réponse au message du call** :
+« 🤖 AI take on $SYMBOL », le texte de l'agent, puis « Automatic AI opinion, not financial advice. ».
+- `callsbot/agent.py` (nouveau) : la file des questions (`AgentDesk`). `Bot.poll_feed` y met chaque call **après** son envoi
+  Telegram (`Bot.ask_agent`, aucun réseau, une erreur n'arrête jamais le relais).
+- `callsbot/inbox.py` : trois adresses sur la boîte de réception locale (127.0.0.1:8790, mêmes protections que pour l'extension J7) :
+  `GET /agent/next` (l'extension prend une question), `POST /agent/reply` (elle rend la réponse, le bot la publie),
+  `POST /agent/fail`.
+- `whatsapp-agent/` (nouveau) : extension Chrome qui tape la question dans WhatsApp Web et lit la réponse. La partie WhatsApp est
+  celle de Paff4 ; l'écoute des migrations et l'envoi Telegram de Paff4 sont retirés. **Le token Telegram n'est jamais dans
+  l'extension** : c'est le bot qui publie. Mode d'emploi : `whatsapp-agent/README.md`.
+
+**Pourquoi ces choix.**
+- Le call n'attend jamais l'agent (il répond en 10 à 90 s) : la vitesse du relais reste la même.
+- Règle 5 : le bot ne peut pas vérifier ce que dit l'agent. La réponse est donc toujours présentée comme un avis d'IA, avec une
+  mention fixe qu'aucun réglage ne retire, et coupée à `max_chars` (1 500) caractères. Le texte est échappé (pas de HTML de l'agent).
+- Une réponse n'est publiée qu'une fois, et seulement pour une question que le bot a lui-même posée.
+
+**Activer.** `config.toml`, `[agent] enabled = true` (il faut aussi `[extension] enabled = true`), relancer le bot, charger
+`whatsapp-agent/` dans Chrome, garder WhatsApp Web ouvert et connecté, écrire le contact de l'agent dans la fenêtre de l'extension.
+La question se règle dans `[agent] template` (variables `{name} {symbol} {mint} {mcap} {caller} {dex} {pump}`, `{mint}` obligatoire) ;
+par défaut elle demande une réponse **en anglais**, comme le reste du channel. Autres réglages : `max_age_min` (5), `max_per_hour` (30).
+
+**Annuler.** `[agent] enabled = false` et relancer le bot : plus rien n'est posé ni publié.
+
+**À surveiller.** Le ton des réponses de l'agent dans le channel (promesses de gain = à corriger dans les consignes de l'agent) ;
+qu'il réponde dans les 90 s ; WhatsApp Web peut changer sa page (l'extension ne trouve alors plus la zone de texte, l'erreur
+s'affiche dans sa fenêtre) ; un compte WhatsApp qui envoie ~20 messages automatiques par heure.
+
+**Faux call d'essai.** `POST http://127.0.0.1:8790/agent/test` avec `{"mint": "<adresse d'un token>"}` (depuis ce PC seulement) :
+la question passe avant les vrais calls et suit tout le chemin, mais la réponse va **dans le journal du bot, jamais dans le channel**
+(un faux call devant les abonnés serait une fausse information).
+
+**Page de WhatsApp Web du 17 décembre 2026.** Les repères de Paff4 ne marchaient plus : les identifiants de messages (`data-id`)
+n'ont plus le préfixe `true_` / `false_` et la classe `message-in` a disparu. L'extension prend donc comme réponse tout message
+apparu après l'envoi qui n'est pas à nous (queue `tail-out`, icône d'envoi) et qui n'est pas la question elle-même ; le texte est lu
+dans le bloc `data-pre-plain-text` (tous les paragraphes, l'heure retirée). Quand aucune réponse n'est trouvée, l'extension envoie
+au bot un aperçu des derniers messages (`data/extension-apercu.html`, sur ce PC) pour régler la lecture la prochaine fois.
+
+**Vérifié.** 27 tests (`tests/test_agent.py`), 324 tests du bot réussis. Essai réel le 17 décembre 2026 avec le faux call : l'extension
+a posé la question à l'agent dans le vrai WhatsApp Web et rendu sa réponse au bot 22 s plus tard (titre et réponse complète, rien publié).
+**Non vérifié :** une réponse publiée dans le vrai channel sous un vrai call.
+
+---
+
+## 2026-12-17 : abo-bot lit de nouveau les paiements (transactions Solana « version 1 »)
+
+**Ce qui change.** `abo-bot/abobot/solana.py` demande au RPC les transactions jusqu'à la version 1 (`MAX_TX_VERSION`), au lieu de 0.
+
+**Pourquoi.** Solana a ajouté un format de transaction « version 1 ». Avec 0, le RPC refuse de donner ces transactions
+(« Transaction version (1) is not supported ») et la lecture des paiements **bloque dessus** : plus aucun paiement suivant n'est lu.
+Vu au relancement du 17 décembre 2026 : trois envois sortants du wallet du 28 octobre (≈ 0,002 SOL chacun) étaient de version 1.
+Lues à la main ce jour-là : même forme que les autres (`accountKeys`, `loadedAddresses`, `preBalances` / `postBalances`), avec
+un champ `transactionConfig` en plus que le bot ignore. Donc la lecture du bot n'a pas eu à changer.
+
+**Annuler.** Remettre `MAX_TX_VERSION = 0` (déconseillé : la lecture rebloquerait à la prochaine transaction de version 1).
+
+**Vérifié.** Tests (`tests/test_solana.py`, 70 tests d'abo-bot réussis). Bot relancé : la lecture a repris et a passé les transactions
+du 28 octobre. **Non vérifié :** un vrai paiement d'abonné envoyé en version 1 (aucun n'a été vu).
+
+**À surveiller.** Le RPC public renvoie des erreurs 429 si on le sollicite beaucoup ; le bot réessaie seul.
+
+---
+
 ## 2026-10-12 : scan manuel des callers depuis Telegram (commande `/scan`)
 
 - **Branche :** `zig/scan-manuel` (partie de `zig/fusion-octobre`). **Auteur :** zig, avec Claude. **Bots concernés :** les deux.

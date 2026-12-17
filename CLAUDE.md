@@ -74,6 +74,8 @@ callsbot/market.py + card.py  bougies GeckoTerminal et image envoyée aux gros p
 callsbot/video.py   la même image en vidéo de 7 s (option [alerts] video) : déroulé et fabrication du MP4 avec ffmpeg
 callsbot/inbox.py   petit serveur local (127.0.0.1:8790) qui reçoit ce que lit l'extension Chrome
 callsbot/discord.py copie d'un call sur N de quelques callers vers un salon Discord, par un webhook (option [discord])
+callsbot/agent.py   file des questions pour l'agent IA sur WhatsApp (option [agent]) ; sa réponse est publiée sous le call
+whatsapp-agent/     extension Chrome (reprise de Paff4) qui pose ces questions dans WhatsApp Web et rend les réponses au bot
 callsbot/message.py textes Telegram (HTML) ; telegram.py envoi ; config.py réglages ; log.py journal
 extension/          extension Chrome (scanner.js, content.js, background.js, popup) — port 8790 fixe, réglée sur la structure de J7 du 3 octobre 2026
 tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests/scanner.test.js
@@ -144,6 +146,15 @@ sous le nom `username`. Le compte « 1 sur N » est gardé dans `meta` (clés `d
   apparaître dans un journal, une erreur, `config.toml` ou Git.
 - **Discord ne doit jamais retarder ni bloquer Telegram** : la copie part après, avec 4 s au plus, et un échec n'est pas retenté.
 - Rien d'autre ne part sur Discord (ni paliers, ni liste des callers). Aucun envoi réel n'a encore été essayé.
+
+### Analyse des calls par un agent IA sur WhatsApp (`[agent]`, **désactivée par défaut**)
+Chaque call relayé est mis en file **après** son envoi (`Bot.ask_agent`) ; l'extension `whatsapp-agent/` le prend sur la boîte de
+réception (`/agent/next`), le pose à l'agent dans WhatsApp Web et rend sa réponse (`/agent/reply`) ; le bot la publie **en réponse au
+call**, sous « AI take » avec la mention fixe « Automatic AI opinion, not financial advice. ».
+- **L'agent ne doit jamais retarder le call** : la file ne fait aucun réseau, une erreur y est seulement journalisée.
+- **Règle 5** : le bot ne vérifie pas le texte de l'agent. Ne pas retirer la mention, l'échappement HTML ni la coupe `max_chars`.
+- **Le token Telegram reste dans le bot** : l'extension ne parle qu'à 127.0.0.1. Une réponse n'est publiée qu'une fois, et seulement
+  pour une question posée par le bot (un redémarrage oublie les questions en cours).
 
 ### Sélection des bons callers (`[selection]`, toutes les `refresh_hours` h)
 1. Lire le classement public (`/payouts/leaderboard`, 7 jours) : les `top` premiers (100 par défaut, 200 au plus). **Le classement est trié par
@@ -298,6 +309,9 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **2026-10-10** : canal direct de pump.fun (`[live]`, branche `zig/flux-direct`), après la demande de zig d'un relevé toutes les 1 à 2 s
   (impossible en baissant l'intervalle). Le canal existe et a été mesuré à 1,1 s, mais **son rythme change** (15 s une heure plus tard) :
   le bot ne s'y fie que lorsqu'il est rapide. Aucun call réel n'est encore passé par ce chemin. À décider avec le journal : le garder ou non.
+- **2026-12-17** : analyse de chaque call par un agent IA sur WhatsApp, publiée sous le call dans le channel (`[agent]`, désactivée
+  par défaut), à partir de l'extension Paff4 de zig. Jamais essayée avec le vrai WhatsApp.
+- **2026-12-17** : abo-bot demande au RPC les transactions Solana de version 1 (sinon la lecture des paiements bloquait dessus).
 - **Idées non faites** : regarder après quelques jours combien de temps le canal direct est rapide (ligne « Live channel: fast for » du journal) ;
   essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

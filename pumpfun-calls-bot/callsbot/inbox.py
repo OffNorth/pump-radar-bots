@@ -108,8 +108,11 @@ def tweet_created_ts(tweet_id: str, url: str) -> float | None:
 
 
 class Inbox:
-    def __init__(self, cfg: Config, tokens, sender, store: Store, dry: bool = False, clock=time.time):
+    def __init__(self, cfg: Config, tokens, sender, store: Store, dry: bool = False, clock=time.time, agent=None):
         self.cfg = cfg
+        # File des questions pour l'agent IA (agent.AgentDesk) : l'extension whatsapp-agent/ les prend et rend les
+        # réponses par /agent/next, /agent/reply, /agent/fail. None : option [agent] éteinte
+        self.agent = agent
         self.tokens = tokens
         self.sender = sender
         self.store = store
@@ -303,7 +306,7 @@ def create_app(inbox: Inbox) -> web.Application:
         return _json(request, {
             "ok": True, "app": "calls-bot", "telegram": not inbox.dry, "received": inbox.received,
             # L'extension ne transmet que les messages de ces comptes
-            "authors": rule.authors, "relay_tokens": rule.relay_tokens,
+            "authors": rule.authors, "relay_tokens": rule.relay_tokens, "agent": inbox.agent is not None,
         })
 
     async def tweet(request: web.Request):
@@ -315,11 +318,48 @@ def create_app(inbox: Inbox) -> web.Application:
     async def snapshot(request: web.Request):
         return _json(request, {"ok": True, "file": inbox.save_snapshot(await body(request))})
 
+    # --- agent IA sur WhatsApp (option [agent]) : l'extension whatsapp-agent/ prend les questions, rend les réponses
+    async def agent_next(request: web.Request):
+        if inbox.agent is None:
+            return _json(request, {"ok": True, "enabled": False, "job": None})
+        job = inbox.agent.take()
+        return _json(request, {
+            "ok": True, "enabled": True, "telegram": not inbox.dry, **inbox.agent.status(),
+            "job": {"id": job.id, "text": job.prompt, "mint": job.mint, "symbol": job.symbol} if job else None,
+        })
+
+    async def agent_reply(request: web.Request):
+        if inbox.agent is None:
+            return _json(request, {"ok": False, "error": "[agent] is disabled in config.toml"}, 409)
+        data = await body(request)
+        return _json(request, await inbox.agent.answer(data.get("id"), data.get("reply")))
+
+    async def agent_test(request: web.Request):
+        """Faux call d'essai sur un token (mint), posé à l'agent en premier ; sa réponse va au journal, jamais au channel."""
+        if inbox.agent is None:
+            return _json(request, {"ok": False, "error": "[agent] is disabled in config.toml"}, 409)
+        mint = str((await body(request)).get("mint") or "")
+        if not is_solana_address(mint):
+            return _json(request, {"ok": False, "error": "invalid token address"}, 400)
+        token = await inbox._token(mint, inbox.clock())
+        job = inbox.agent.offer_test(mint, token)
+        return _json(request, {"ok": True, "id": job.id, "text": job.prompt})
+
+    async def agent_fail(request: web.Request):
+        if inbox.agent is None:
+            return _json(request, {"ok": False, "error": "[agent] is disabled in config.toml"}, 409)
+        data = await body(request)
+        return _json(request, inbox.agent.fail(data.get("id"), data.get("error")))
+
     app = web.Application(middlewares=[guard], client_max_size=2 * 1024 * 1024)
     app.router.add_get("/status", status)
     app.router.add_post("/tweet", tweet)
     app.router.add_post("/signal", signal)
     app.router.add_post("/snapshot", snapshot)
+    app.router.add_get("/agent/next", agent_next)
+    app.router.add_post("/agent/reply", agent_reply)
+    app.router.add_post("/agent/fail", agent_fail)
+    app.router.add_post("/agent/test", agent_test)
     app.router.add_route("OPTIONS", "/{tail:.*}", status)
     return app
 
