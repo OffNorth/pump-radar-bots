@@ -87,6 +87,8 @@ tests/              unittest (faux pump.fun, faux Telegram…) + extension/tests
 2. `poll_feed` garde les calls plus récents que `feed_head`, ne retient que ceux dont l'auteur est dans la liste des bons callers
    (ou dans `[[accounts]]`), jette ceux plus vieux que `max_age_min`, demande **en parallèle** la fiche de chaque token (plafonnée à
    `lookup_timeout_s` : passé ce délai le call part sans fiche), puis envoie **dans l'ordre** des calls.
+   Avec `[polling] only_migrated` (activé), seuls partent les calls dont la fiche dit le token **déjà migré** ; courbe ou stade inconnu :
+   noté `non_migre`, jamais envoyé.
 3. Chaque call envoyé est noté (jamais deux fois, même après redémarrage) et suivi pendant `track_hours` : `milestone_loop` relève les
    prix toutes les `check_s` s et envoie une alerte en réponse au message quand un palier est franchi (un palier sauté n'est pas rattrapé).
    **Un palier n'est annoncé qu'après un second avis** (`Bot.confirmed_multiple`, `[alerts] confirm_ratio`, 2 par défaut) : le prix est redemandé aux
@@ -312,6 +314,8 @@ Ne contourne pas ces règles sans en parler : elles ont été choisies exprès (
 - **2026-12-17** : analyse de chaque call par un agent IA sur WhatsApp, publiée sous le call dans le channel (`[agent]`, désactivée
   par défaut), à partir de l'extension Paff4 de zig. Jamais essayée avec le vrai WhatsApp.
 - **2026-12-17** : abo-bot demande au RPC les transactions Solana de version 1 (sinon la lecture des paiements bloquait dessus).
+- **2026-12-17** : seuls les calls de tokens déjà migrés sont relayés (`[polling] only_migrated`, activé, demande de zig) ; retire ~4 calls sur 10,
+  ceux qui touchent x2 le plus souvent (chiffres dans `CHANGEMENTS.md`).
 - **Idées non faites** : regarder après quelques jours combien de temps le canal direct est rapide (ligne « Live channel: fast for » du journal) ;
   essayer la vidéo des paliers dans le vrai channel (lecture en boucle, vignette, téléphone) ; mesurer le délai Telegram réel ; mesurer sur données réelles si un abonné
   qui copie ces calls gagnerait de l'argent (prix d'entrée au moment du relais, frais réalistes) ; relever `min_calls` si trop de callers chanceux passent.

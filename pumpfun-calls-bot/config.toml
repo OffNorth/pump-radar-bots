@@ -117,6 +117,13 @@ lookup_timeout_s = 2
 max_age_min = 30
 # Ne relayer que les calls où le caller a mis au moins cette somme, en dollars (0 : tous).
 min_position_usd = 0
+# Ne relayer que les calls dont le token a déjà migré (quitté la bonding curve de pump.fun) au moment de l'envoi :
+# true pour ne garder qu'eux, false pour tout relayer. Le stade vient de la fiche du token (Jupiter, sinon
+# DexScreener) ; si elle manque ou arrive trop tard (lookup_timeout_s), le call n'est pas envoyé non plus.
+# Les calls écartés sont notés en base (statut « non_migre ») et jamais renvoyés. Demandé par zig le 17 décembre 2026.
+# Mesuré sur les 200 derniers calls relayés (20 octobre - 17 décembre 2026) : 118 déjà migrés (40 % ont touché x2,
+# market cap médiane 83 K$), 79 encore sur la courbe (58 % à x2, 19 K$). Le filtre retire donc environ 4 calls sur 10.
+only_migrated = true
 
 # Canal direct de pump.fun : le site y annonce lui-même les nouveaux calls, sans qu'on les demande (donc sans
 # compter dans les 8 requêtes par minute). Il donne le token du call mais pas son auteur : le bot regarde sur la

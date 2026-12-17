@@ -18,6 +18,7 @@ SENT = "envoye"
 SHOWN = "affiche"  # affiché dans la console, Telegram n'étant pas configuré
 TOO_OLD = "trop_vieux"  # découvert trop tard (bot arrêté entre-temps)
 REJECTED = "refuse"  # Telegram refuse ce message-là (texte invalide ou trop long) : inutile de le réessayer
+NOT_MIGRATED = "non_migre"  # [polling] only_migrated : token encore sur la bonding curve (ou stade inconnu) au moment du call, pas envoyé
 
 # Changement de la liste des bons callers
 ADDED = "ajoute"

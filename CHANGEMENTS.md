@@ -22,6 +22,34 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-12-17 : ne relayer que les calls de tokens déjà migrés (`[polling] only_migrated`, activé)
+
+**Ce qui change.** Demande de zig : n'envoyer dans le channel que les calls dont le token a déjà quitté la bonding curve
+de pump.fun au moment de l'envoi. Les autres sont notés en base avec le statut `non_migre` et ne partent jamais, même
+si le token migre ensuite. Le stade vient de la fiche du token déjà demandée pour chaque call : Jupiter (`graduatedAt`),
+sinon DexScreener (un token pump.fun qui n'a que sa paire `pumpfun` est encore sur la courbe ; dès qu'il a une autre paire,
+`pumpswap`, `raydium`, `meteora`…, il est migré). La fiche DexScreener donne donc maintenant aussi le stade, qui s'affiche
+dans le message (« Migrated »). **Stade inconnu** (pas de fiche, fiche plus lente que `lookup_timeout_s`, token d'un autre
+launchpad que la fiche ne décrit pas) : **pas envoyé**, pour ne jamais laisser passer un token sur la courbe par erreur.
+
+**Ce que ça retire, mesuré** sur les 200 derniers calls relayés (20 octobre - 17 décembre 2026), stade au moment du call
+lu chez Jupiter : 118 tokens déjà migrés (40 % ont touché x2, 11 % x5, market cap médiane 83 K$), 79 encore sur la courbe
+(58 % à x2, 18 % x5, 19 K$), 3 inconnus. Environ **4 calls sur 10 ne partiront plus**, et ce sont ceux qui touchent x2 le plus
+souvent. Attention à la lecture : un x2 « touché » sur la courbe, à 19 K$, est plus facile à toucher et plus dur à encaisser
+qu'à 83 K$ ; ces chiffres ne disent pas lequel des deux rapporte le plus à un abonné.
+
+**Activer / annuler.** `pumpfun-calls-bot/config.toml`, section `[polling]` : `only_migrated = true` (réglage actuel) ou
+`false` pour tout relayer comme avant. Redémarrer le bot.
+
+**À surveiller.** Le journal dit pour chaque call écarté « not sent (still on the bonding curve …) » ou « (stage unknown …) ».
+Si « stage unknown » revient souvent, c'est que la fiche arrive trop tard : monter `lookup_timeout_s`. Les statistiques
+(`/stats`, x2 habituel, baisse avant x2) ne comptent que les calls envoyés : elles vont peu à peu ne refléter que les migrés.
+
+**Vérifié.** 8 tests (`tests/test_migrated.py`), 332 tests du bot et 70 d'abo-bot réussis ; noms des paires DexScreener
+comparés au stade Jupiter sur 12 tokens réels. **Non vérifié :** un vrai call écarté puis un vrai call migré relayé par le bot en marche.
+
+---
+
 ## 2026-12-17 : analyse de chaque call par un agent IA sur WhatsApp (`[agent]`, désactivée par défaut)
 
 **Ce qui change.** Demande de zig : brancher l'agent IA de Paff4 (OffNorth/Paff4) sur les calls, avec ses réponses **dans le

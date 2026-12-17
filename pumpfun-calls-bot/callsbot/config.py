@@ -218,6 +218,9 @@ class Config:
     lookup_timeout_s: float = 2.0
     max_age_min: float = 30.0
     min_position_usd: float = 0.0
+    # Ne relayer que les calls dont le token a déjà quitté la bonding curve de pump.fun (migré) au moment de l'envoi.
+    # Stade inconnu (fiche absente ou trop lente) : pas envoyé non plus.
+    only_migrated: bool = False
     link_preview: bool = False
     # Sous le nom du caller : le temps que mettent d'habitude ses calls relayés à faire x2
     x2_time: bool = True
@@ -484,6 +487,7 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         lookup_timeout_s=_number(polling, "lookup_timeout_s", 2.0, 0.5, "polling", 15.0),
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
         min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
+        only_migrated=_flag(polling, "only_migrated", False, "polling"),
         link_preview=_flag(message, "link_preview", False, "message"),
         x2_time=_flag(message, "x2_time", True, "message"),
         x2_dip=_flag(message, "x2_dip", True, "message"),

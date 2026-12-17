@@ -29,7 +29,7 @@ from .message import format_call, format_change, format_milestone, format_select
 from .odds import fit_own, load_model, odds_text, own_rows, predict, raw_features, stage_of
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
-from .store import ADDED, LEFT_RANKING, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
+from .store import ADDED, LEFT_RANKING, NOT_MIGRATED, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
 from .telegram import SendError
 
 log = logging.getLogger("bot")
@@ -505,6 +505,16 @@ class Bot:
                 self.store.record(callout, caller, TOO_OLD, self.clock())
                 log.info("%s: call on %s too old (%.0f min), not sent", caller, callout.mint, age / 60)
                 continue
+            if self.cfg.only_migrated:
+                # [polling] only_migrated : seuls les tokens déjà sortis de la bonding curve passent. Stade inconnu
+                # (pas de fiche, fiche trop lente, launchpad que la fiche ne décrit pas) : écarté aussi, pour ne
+                # jamais envoyer un token sur la courbe par erreur.
+                stage = getattr(tokens.get(callout.id), "graduated", None)
+                if stage is not True:
+                    self.store.record(callout, caller, NOT_MIGRATED, self.clock())
+                    why = "still on the bonding curve" if stage is False else "stage unknown"
+                    log.info("%s: call on %s not sent (%s, only migrated tokens are relayed)", caller, callout.mint, why)
+                    continue
             try:
                 message_id = await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
             except SendError as e:
