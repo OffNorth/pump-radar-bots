@@ -19,6 +19,10 @@ log = logging.getLogger("tokens")
 
 JUPITER_HOSTS = ("https://lite-api.jup.ag", "https://api.jup.ag")
 DEXSCREENER = "https://api.dexscreener.com/latest/dex/tokens/"
+# Nom DexScreener de la paire d'un token encore sur la bonding curve de pump.fun. Constaté le 17 décembre 2026 :
+# un token pas encore migré n'a que cette paire ; une fois migré, il en a au moins une autre (pumpswap, raydium,
+# meteora…). Sert à connaître le stade quand Jupiter ne répond pas.
+PUMP_CURVE_DEX = "pumpfun"
 TIMEOUT_S = 4.0
 
 
@@ -82,6 +86,10 @@ def from_dexscreener(pairs: list[dict]) -> TokenInfo | None:
     # La paire la plus liquide fait référence
     pair = max(pairs, key=lambda p: _num((p.get("liquidity") or {}).get("usd")) or 0.0)
     base = pair.get("baseToken") or {}
+    # Stade d'un token pump.fun (il a une paire « pumpfun ») : migré s'il a aussi une paire ailleurs. Autre
+    # token : inconnu (on ne sait pas lire la bonding curve des autres launchpads ici).
+    dexes = {str(p.get("dexId") or "") for p in pairs}
+    graduated = bool(dexes - {PUMP_CURVE_DEX}) if PUMP_CURVE_DEX in dexes else None
     created = _num(pair.get("pairCreatedAt"))
     return TokenInfo(
         name=str(base.get("name") or ""),
@@ -92,6 +100,7 @@ def from_dexscreener(pairs: list[dict]) -> TokenInfo | None:
         created_ts=created / 1000.0 if created else None,
         chain=str(pair.get("chainId") or ""),
         url=str(pair.get("url") or ""),
+        graduated=graduated,
     )
 
 

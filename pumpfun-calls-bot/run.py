@@ -22,6 +22,7 @@ import time
 
 import aiohttp
 
+from callsbot.agent import AgentDesk
 from callsbot.bot import SCAN_REQUEST, Bot
 from callsbot.config import Config, ConfigError, load_config
 from callsbot.discord import Discord, Mirror
@@ -189,15 +190,29 @@ async def run_bot(cfg: Config, console: bool) -> int:
         store = Store(cfg.db_path)
         tokens = TokenLookup(session)
         inbox = None
+        # Agent IA sur WhatsApp ([agent]) : ses questions passent par la boîte de réception, qui doit donc être ouverte
+        agent = None
+        if cfg.agent.enabled:
+            if cfg.extension.enabled:
+                agent = AgentDesk(cfg.agent, sender, dry=dry)
+            else:
+                log.warning("[agent] is enabled but [extension] is disabled: the AI agent needs it, no call is asked")
         try:
             if cfg.extension.enabled:
-                inbox = await start_inbox(Inbox(cfg, tokens, sender, store, dry=dry))
+                inbox = await start_inbox(Inbox(cfg, tokens, sender, store, dry=dry, agent=agent))
+                if inbox is None:
+                    agent = None  # port pris : l'extension WhatsApp ne pourra pas venir chercher les questions
+            if agent is not None:
+                log.info(
+                    "AI agent: each relayed call is asked on WhatsApp (whatsapp-agent extension), at most %d per hour",
+                    cfg.agent.max_per_hour,
+                )
             cards = card_maker(session, cfg.alerts.video) if cfg.alerts.image_from else None
             mirror = discord_mirror(cfg, session, store, dry)
             pump = PumpFun(session, cfg.interval_s)
             bot = Bot(
                 cfg, pump, tokens, Prices(session), sender, store, dry=dry, cards=cards, mirror=mirror,
-                holders=Holders(session, cfg.live.rpc_url) if cfg.live.enabled else None,
+                holders=Holders(session, cfg.live.rpc_url) if cfg.live.enabled else None, agent=agent,
             )
             # Scan manuel : la commande /scan d'abo-bot pose ce fichier à côté de la base, le bot le prend au tour suivant
             bot.scan_request = cfg.db_path.parent / SCAN_REQUEST

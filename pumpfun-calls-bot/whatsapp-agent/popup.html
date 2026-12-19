@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pump Radar → WhatsApp agent</title>
+  <style>
+    :root { color-scheme: light dark; --dim: #6b7280; --line: #d1d5db; --good: #15803d; --bad: #b91c1c; }
+    @media (prefers-color-scheme: dark) { :root { --dim: #9ca3af; --line: #374151; --good: #4ade80; --bad: #f87171; } }
+    body { font: 13px/1.45 "Segoe UI", system-ui, sans-serif; width: 340px; margin: 0; padding: 12px 14px; }
+    h1 { font-size: 15px; margin: 0 0 8px; }
+    .row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+    .dim { color: var(--dim); }
+    .good { color: var(--good); }
+    .bad { color: var(--bad); }
+    fieldset { border: 0; border-top: 1px solid var(--line); margin: 8px 0; padding: 8px 0 0; }
+    .field { display: block; margin: 0 0 8px; }
+    .field input[type=text], .field input[type=number] { width: 100%; box-sizing: border-box; padding: 5px; font: inherit; }
+    .check { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+    ul { list-style: none; margin: 4px 0 10px; padding: 0; max-height: 220px; overflow: auto; }
+    li { padding: 4px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
+    button { width: 100%; padding: 7px; font: inherit; cursor: pointer; margin: 0 0 6px; }
+    #error { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <h1>Pump Radar → WhatsApp agent</h1>
+  <div class="row"><span>Calls bot on this PC</span><span id="bot" class="dim">…</span></div>
+  <div class="row"><span>WhatsApp Web tab</span><span id="whatsapp" class="dim">…</span></div>
+  <div class="row"><span>Calls waiting</span><span id="waiting">0</span></div>
+  <div class="row"><span>Being asked</span><span id="current" class="dim">—</span></div>
+  <div id="error" class="bad"></div>
+
+  <fieldset>
+    <label class="check"><input type="checkbox" id="enabled"> Ask the relayed calls to the agent</label>
+    <label class="field">Agent contact (exact WhatsApp name, or number with +country code)
+      <input type="text" id="contact" placeholder="My agent  or  +33612345678"></label>
+    <label class="field">Pause between two questions (seconds, 10 or more)
+      <input type="number" id="intervalSec" min="10"></label>
+    <label class="field">Wait for the answer at most (seconds, 10 to 300)
+      <input type="number" id="replyTimeoutSec" min="10" max="300"></label>
+    <button id="save" type="button">Save</button>
+    <button id="test" type="button">Ask a test question (nothing is posted)</button>
+  </fieldset>
+
+  <p class="dim" style="margin: 6px 0 2px">Latest answers</p>
+  <ul id="history"></ul>
+  <p class="dim">The calls bot posts each answer in the channel, as a reply to its call. The question it asks is set in its config.toml ([agent] template).</p>
+  <script src="defaults.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

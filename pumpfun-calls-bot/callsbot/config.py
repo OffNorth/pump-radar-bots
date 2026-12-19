@@ -153,6 +153,34 @@ class Discord:
     footer: str = ""
 
 
+# Question posée par défaut à l'agent IA. En anglais : sa réponse est publiée telle quelle dans le channel, dont les
+# textes sont en anglais. Les retours à la ligne sont remplacés par des espaces (dans WhatsApp, Entrée envoie).
+DEFAULT_AGENT_TEMPLATE = (
+    "New Solana memecoin call: {name} (${symbol}), market cap {mcap}. CA: {mint}. "
+    "Give a short analysis in English, 5 lines max."
+)
+# Variables qu'on peut mettre dans [agent] template
+AGENT_VARIABLES = ("name", "symbol", "mint", "mcap", "caller", "dex", "pump")
+
+
+@dataclass
+class Agent:
+    """
+    Analyse des calls par un agent IA sur WhatsApp (callsbot/agent.py) : chaque call relayé lui est posé par
+    l'extension Chrome whatsapp-agent/, et sa réponse est publiée dans le channel en réponse au call.
+    """
+
+    enabled: bool = False
+    # Question tapée dans WhatsApp, voir AGENT_VARIABLES ; doit contenir {mint}
+    template: str = DEFAULT_AGENT_TEMPLATE
+    # Un call que l'extension n'a pas pris dans ce délai (minutes) n'est plus posé : une analyse tardive ne sert plus
+    max_age_min: float = 5.0
+    # Questions posées à l'agent par heure, au plus (protège le compte WhatsApp et le channel d'un afflux de calls)
+    max_per_hour: int = 30
+    # Longueur maximale de la réponse publiée, en caractères (Telegram : 4 096 par message)
+    max_chars: int = 1500
+
+
 # RPC Solana public : suffit pour la lecture que fait le canal direct (une petite requête toutes les 2 s au plus)
 DEFAULT_RPC = "https://api.mainnet-beta.solana.com"
 
@@ -183,12 +211,16 @@ class Config:
     extension: Extension = field(default_factory=Extension)
     discord: Discord = field(default_factory=Discord)
     live: Live = field(default_factory=Live)
+    agent: Agent = field(default_factory=Agent)
     interval_s: float = 7.5
     # Temps maximal accordé à la fiche du token (Jupiter / DexScreener) avant d'envoyer le call :
     # passé ce délai le call part sans la fiche, plutôt que d'attendre. En temps normal elle répond en 0,1 s.
     lookup_timeout_s: float = 2.0
     max_age_min: float = 30.0
     min_position_usd: float = 0.0
+    # Ne relayer que les calls dont le token a déjà quitté la bonding curve de pump.fun (migré) au moment de l'envoi.
+    # Stade inconnu (fiche absente ou trop lente) : pas envoyé non plus.
+    only_migrated: bool = False
     link_preview: bool = False
     # Sous le nom du caller : le temps que mettent d'habitude ses calls relayés à faire x2
     x2_time: bool = True
@@ -368,6 +400,30 @@ def _discord(table: dict) -> Discord:
     )
 
 
+def _agent(table: dict) -> Agent:
+    template = table.get("template", DEFAULT_AGENT_TEMPLATE)
+    if not isinstance(template, str) or not template.strip():
+        raise ConfigError("[agent] template must be text in quotes")
+    if "{mint}" not in template:
+        raise ConfigError("[agent] template must contain {mint} (the token address), or the agent cannot tell which token it is")
+    if len(template) > 1000:
+        raise ConfigError("[agent] template must be 1000 characters at most")
+    unknown = sorted(set(re.findall(r"\{(\w+)\}", template)) - set(AGENT_VARIABLES))
+    if unknown:
+        raise ConfigError(
+            f"[agent] template: unknown variable {{{unknown[0]}}} (available: "
+            + ", ".join("{" + v + "}" for v in AGENT_VARIABLES) + ")"
+        )
+    return Agent(
+        enabled=_flag(table, "enabled", False, "agent"),
+        template=template.strip(),
+        max_age_min=_number(table, "max_age_min", 5.0, 1.0, "agent", 60.0),
+        max_per_hour=int(_number(table, "max_per_hour", 30, 1, "agent", 120)),
+        # Au-delà de 3 500, le titre, la mention et l'échappement HTML risqueraient de dépasser 4 096
+        max_chars=int(_number(table, "max_chars", 1500, 100, "agent", 3500)),
+    )
+
+
 # Au-delà, plus de 50 calls (une page du flux) peuvent s'accumuler entre deux relevés de fond aux heures chargées
 MAX_IDLE_S = 30.0
 
@@ -426,10 +482,12 @@ def parse_config(raw: dict, env: dict[str, str], root: Path = ROOT) -> Config:
         extension=_extension(raw.get("extension") or {}),
         discord=_discord(raw.get("discord") or {}),
         live=_live(raw.get("live") or {}, env, interval_s),
+        agent=_agent(raw.get("agent") or {}),
         interval_s=interval_s,
         lookup_timeout_s=_number(polling, "lookup_timeout_s", 2.0, 0.5, "polling", 15.0),
         max_age_min=_number(polling, "max_age_min", 30.0, 1.0, "polling"),
         min_position_usd=_number(polling, "min_position_usd", 0.0, 0.0, "polling"),
+        only_migrated=_flag(polling, "only_migrated", False, "polling"),
         link_preview=_flag(message, "link_preview", False, "message"),
         x2_time=_flag(message, "x2_time", True, "message"),
         x2_dip=_flag(message, "x2_dip", True, "message"),

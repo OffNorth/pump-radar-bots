@@ -29,7 +29,7 @@ from .message import format_call, format_change, format_milestone, format_select
 from .odds import fit_own, load_model, odds_text, own_rows, predict, raw_features, stage_of
 from .pumpfun import ApiError, Callout, Caller, RateLimited
 from .selection import judge
-from .store import ADDED, LEFT_RANKING, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
+from .store import ADDED, LEFT_RANKING, NOT_MIGRATED, REJECTED, REMOVED, SENT, SHOWN, TOO_OLD, CallerRow, Store, TrackedCall
 from .telegram import SendError
 
 log = logging.getLogger("bot")
@@ -70,9 +70,11 @@ SCAN_REQUEST = "scan.request"
 class Bot:
     def __init__(
         self, cfg: Config, pump, tokens, prices, sender, store: Store, dry: bool = False, clock=time.time,
-        cards=None, mirror=None, live=None, holders=None, steady=time.monotonic,
+        cards=None, mirror=None, live=None, holders=None, steady=time.monotonic, agent=None,
     ):
         self.cards = cards  # fabrique des images et vidéos de calls (None : alertes en texte seulement)
+        # File des questions pour l'agent IA sur WhatsApp (agent.py, option [agent]). None : aucun call ne lui est posé
+        self.agent = agent
         self.mirror = mirror  # copie d'une partie des calls vers Discord (None : rien ne part sur Discord)
         # Canal direct de pump.fun (live.py) et lecture de la blockchain qui va avec (holders.py). None : le bot
         # relève le flux à intervalle fixe, comme avant. Le canal ne publie rien : il dit seulement QUAND relever.
@@ -263,7 +265,8 @@ class Bot:
             log.info("Token info for %s too slow (over %.1f s): sending the call without it", mint, self.cfg.lookup_timeout_s)
             return None
 
-    async def publish(self, callout: Callout, caller: str, record: str, token=None, looked_up: bool = False):
+    async def publish(self, callout: Callout, caller: str, record: str, token=None, looked_up: bool = False) -> int | None:
+        """Envoie le call et le note. Renvoie l'identifiant du message Telegram (None en mode console)."""
         # La fiche est normalement demandée d'avance pour tous les calls du relevé à la fois (poll_feed)
         if not looked_up:
             token = await self.lookup_token(callout.mint)
@@ -279,6 +282,19 @@ class Bot:
         if scored:
             odds, features = scored
             self.store.save_odds(callout.id, json.dumps(features), odds.p5, odds.p10, odds.p20)
+        return message_id
+
+    def ask_agent(self, callout: Callout, caller: str, token, message_id: int | None):
+        """
+        Met le call en file pour l'agent IA ([agent]). Après l'envoi Telegram, jamais avant : ne fait aucun réseau, et
+        une erreur ici ne doit jamais gêner le relais (le call est déjà parti, seule l'analyse manque).
+        """
+        if self.agent is None:
+            return
+        try:
+            self.agent.offer(callout, caller, token, message_id)
+        except Exception:
+            log.exception("Unexpected error while queueing the call for the AI agent")
 
     def call_odds(self, callout: Callout, token):
         """
@@ -489,8 +505,18 @@ class Bot:
                 self.store.record(callout, caller, TOO_OLD, self.clock())
                 log.info("%s: call on %s too old (%.0f min), not sent", caller, callout.mint, age / 60)
                 continue
+            if self.cfg.only_migrated:
+                # [polling] only_migrated : seuls les tokens déjà sortis de la bonding curve passent. Stade inconnu
+                # (pas de fiche, fiche trop lente, launchpad que la fiche ne décrit pas) : écarté aussi, pour ne
+                # jamais envoyer un token sur la courbe par erreur.
+                stage = getattr(tokens.get(callout.id), "graduated", None)
+                if stage is not True:
+                    self.store.record(callout, caller, NOT_MIGRATED, self.clock())
+                    why = "still on the bonding curve" if stage is False else "stage unknown"
+                    log.info("%s: call on %s not sent (%s, only migrated tokens are relayed)", caller, callout.mint, why)
+                    continue
             try:
-                await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
+                message_id = await self.publish(callout, caller, record, tokens.get(callout.id), looked_up=callout.id in tokens)
             except SendError as e:
                 if e.rejected:
                     # Telegram refuse ce message-là : le garder en attente bloquerait tous les calls suivants
@@ -507,6 +533,7 @@ class Bot:
                 self.live_hits += 1
                 via = " (live channel)"
             log.info("%s: call on %s sent %.1f s after it was published%s", caller, callout.mint, age, via)
+            self.ask_agent(callout, caller, tokens.get(callout.id), message_id)
             await self.copy_to_discord(callout, caller, tokens.get(callout.id))
         return sent
 

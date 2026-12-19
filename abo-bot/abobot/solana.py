@@ -14,6 +14,8 @@ import aiohttp
 
 PAGE = 1000
 MAX_PAGES = 5
+# Version la plus récente des transactions demandée au RPC (paramètre maxSupportedTransactionVersion) : voir Rpc.received
+MAX_TX_VERSION = 1
 
 
 class RpcError(Exception):
@@ -71,7 +73,10 @@ class Rpc:
 
     async def received(self, signature: str, wallet: str) -> Payment | None:
         """Ce que la transaction a apporté au wallet en SOL, ou None si elle ne lui a rien apporté."""
-        options = {"encoding": "json", "commitment": "finalized", "maxSupportedTransactionVersion": 0}
+        # Version la plus récente des transactions que le bot sait lire. Solana a ajouté la version 1 : avec 0, le RPC
+        # refuse de les donner et la lecture des paiements bloque dessus (vu le 17 décembre 2026 sur le wallet). La
+        # version 1 a la même forme (accountKeys, loadedAddresses, pre/postBalances), vérifié ce jour-là sur le RPC.
+        options = {"encoding": "json", "commitment": "finalized", "maxSupportedTransactionVersion": MAX_TX_VERSION}
         tx = await self.call("getTransaction", [signature, options])
         if tx is None:
             raise RpcError("transaction not available yet")

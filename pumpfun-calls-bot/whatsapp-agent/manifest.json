@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Pump Radar → WhatsApp agent",
+  "version": "1.0.0",
+  "description": "Asks each call relayed by the calls bot to an AI agent on WhatsApp Web and gives its answer back to the bot, which posts it in the channel.",
+  "permissions": ["storage", "alarms", "tabs"],
+  "host_permissions": ["https://web.whatsapp.com/*", "http://127.0.0.1:8790/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": { "default_title": "Pump Radar → WhatsApp agent", "default_popup": "popup.html" }
+}
