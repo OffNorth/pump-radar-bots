@@ -22,6 +22,26 @@ Pour une modification de `config.toml`, le plus simple pour revenir en arrière 
 
 ---
 
+## 2026-12-19 : le filtre « migrés seulement » est coupé (`[polling] only_migrated = false`)
+
+**Ce qui change.** Le bot des calls relaie de nouveau tous les calls des bons callers, y compris ceux de tokens encore
+sur la bonding curve. Le code du filtre reste (entrée du 17 décembre plus bas) ; seul le réglage change.
+
+**Pourquoi.** zig a demandé quelle stratégie de copy-trade serait la plus rentable pour `calls-trader-bot`. Simulation
+sur 1 072 calls relayés (3 octobre - 18 décembre 2026), bougies 1 min de pump.fun **tokens morts compris**, prix d'achat
+recalés sur les vrais achats du bot de copy-trade (la simulation brute achetait 10 à 15 % trop bas), frais et glissements
+mesurés. Choix sur les 60 % les plus anciens, vérification sur les 40 % suivants (gain moyen par call) :
+- meilleure stratégie sur tous les calls (creux 10 % / 5 min, pas de TP, suiveur −20 % dès ×1,3, SL −40 %, 15 min max) :
+  +8,6 % puis +14,3 % ; sur les calls encore sur la courbe : +23,9 % puis +26,4 % ; sur les migrés : −3,8 % puis +9,9 %.
+- règles d'avant du bot de copy-trade, mêmes calls : −7,5 % puis −4,3 % (réel mesuré : −6,6 %, la simulation colle).
+Le filtre retirait donc les calls les plus rentables à copier.
+
+**Pour annuler.** `only_migrated = true` dans `[polling]` de `config.toml`, puis relancer le bot.
+
+**À surveiller / non vérifié.** Ce sont des simulations (bougies d'une minute ; le suiveur peut être un peu flatté par des
+pics très brefs) ; les résultats réels du bot de copy-trade avec ces réglages restent à regarder après quelques dizaines
+de trades. Le channel reçoit de nouveau environ 4 calls de plus sur 10.
+
 ## 2026-12-17 : ne relayer que les calls de tokens déjà migrés (`[polling] only_migrated`, activé)
 
 **Ce qui change.** Demande de zig : n'envoyer dans le channel que les calls dont le token a déjà quitté la bonding curve
